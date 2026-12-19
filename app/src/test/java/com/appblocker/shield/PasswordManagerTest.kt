@@ -1,0 +1,105 @@
+package com.appblocker.shield
+
+import com.appblocker.shield.data.ChangePasswordResult
+import com.appblocker.shield.data.PasswordManager
+import com.appblocker.shield.data.PasswordStorage
+import com.appblocker.shield.data.PasswordValidationResult
+import com.appblocker.shield.data.VerificationResult
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+private class InMemoryPasswordStorage : PasswordStorage {
+    override var passwordHash: String? = null
+    override var passwordSalt: String? = null
+    override var failedAttempts: Int = 0
+    override var lockoutUntilMillis: Long = 0L
+}
+
+class PasswordManagerTest {
+
+    @Test
+    fun validatePasswordFormat_rejectsInvalidPasswords() {
+        val manager = PasswordManager(InMemoryPasswordStorage())
+
+        assertTrue(manager.validatePasswordFormat("") is PasswordValidationResult.Invalid)
+        assertTrue(manager.validatePasswordFormat("   ") is PasswordValidationResult.Invalid)
+        assertTrue(manager.validatePasswordFormat("ab12") is PasswordValidationResult.Invalid)
+        assertTrue(manager.validatePasswordFormat("abcdef") is PasswordValidationResult.Invalid)
+        assertTrue(manager.validatePasswordFormat("123456") is PasswordValidationResult.Invalid)
+    }
+
+    @Test
+    fun validatePasswordFormat_acceptsAlphanumericMinLength6() {
+        val manager = PasswordManager(InMemoryPasswordStorage())
+
+        assertEquals(PasswordValidationResult.Valid, manager.validatePasswordFormat("abc123"))
+        assertEquals(PasswordValidationResult.Valid, manager.validatePasswordFormat("Rahasia2026!"))
+    }
+
+    @Test
+    fun setInitialPassword_andVerify_withUniqueSalts() {
+        val storageA = InMemoryPasswordStorage()
+        val storageB = InMemoryPasswordStorage()
+        val managerA = PasswordManager(storageA)
+        val managerB = PasswordManager(storageB)
+
+        assertFalse(managerA.hasPassword())
+        assertEquals(PasswordValidationResult.Valid, managerA.setInitialPassword("Secure123"))
+        assertEquals(PasswordValidationResult.Valid, managerB.setInitialPassword("Secure123"))
+
+        assertTrue(managerA.hasPassword())
+        assertNotEquals(storageA.passwordSalt, storageB.passwordSalt)
+        assertNotEquals(storageA.passwordHash, storageB.passwordHash)
+
+        assertEquals(VerificationResult.Success, managerA.verifyPassword("Secure123"))
+        val wrong = managerA.verifyPassword("Wrong123")
+        assertTrue(wrong is VerificationResult.WrongPassword)
+        assertEquals(4, (wrong as VerificationResult.WrongPassword).attemptsRemaining)
+    }
+
+    @Test
+    fun changePassword_validatesOldAndNewPassword() {
+        val manager = PasswordManager(InMemoryPasswordStorage())
+        manager.setInitialPassword("OldPass1")
+
+        val wrongOld = manager.changePassword("BadOld1", "NewPass2")
+        assertTrue(wrongOld is ChangePasswordResult.Error)
+
+        val invalidNew = manager.changePassword("OldPass1", "onlyletters")
+        assertTrue(invalidNew is ChangePasswordResult.Error)
+
+        val changed = manager.changePassword("OldPass1", "NewPass2")
+        assertEquals(ChangePasswordResult.Success, changed)
+        assertEquals(VerificationResult.Success, manager.verifyPassword("NewPass2"))
+        assertTrue(manager.verifyPassword("OldPass1") is VerificationResult.WrongPassword)
+    }
+
+    @Test
+    fun bruteForceLockout_triggersAfterFiveFailuresAndResetsAfterCooldown() {
+        var now = 1_000_000L
+        val manager = PasswordManager(InMemoryPasswordStorage(), clock = { now })
+        manager.setInitialPassword("Guard99")
+
+        repeat(4) { index ->
+            val result = manager.verifyPassword("Wrong0")
+            assertTrue(result is VerificationResult.WrongPassword)
+            assertEquals(4 - index, (result as VerificationResult.WrongPassword).attemptsRemaining)
+        }
+
+        val fifth = manager.verifyPassword("Wrong0")
+        assertTrue(fifth is VerificationResult.LockedOut)
+        assertEquals(30, (fifth as VerificationResult.LockedOut).remainingSeconds)
+
+        // Even the right password must be rejected during lockout
+        val duringLockout = manager.verifyPassword("Guard99")
+        assertTrue(duringLockout is VerificationResult.LockedOut)
+
+        // Advance past 30 seconds
+        now += 30_001L
+        assertEquals(0, manager.getRemainingLockoutSeconds())
+        assertEquals(VerificationResult.Success, manager.verifyPassword("Guard99"))
+    }
+}
