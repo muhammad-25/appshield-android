@@ -11,7 +11,13 @@ class BootReceiver : BroadcastReceiver() {
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_LOCKED_BOOT_COMPLETED
         ) {
-            AppContainer.get(context).unlockSessionManager.lockAll()
+            val container = AppContainer.get(context)
+            container.unlockSessionManager.lockAll()
+            if (container.passwordManager.hasPassword() &&
+                PermissionStatusHelper.isAccessibilityServiceEnabled(context)
+            ) {
+                ProtectionForegroundService.start(context)
+            }
         }
     }
 }

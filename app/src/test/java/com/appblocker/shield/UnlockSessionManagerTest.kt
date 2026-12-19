@@ -84,4 +84,21 @@ class UnlockSessionManagerTest {
         session.lockAll()
         assertFalse(session.isUnlocked(guardKey, RelockPolicy.ON_SCREEN_OFF))
     }
+
+    @Test
+    fun revokeUnlock_clearsOnlyTargetPackageSession() {
+        val session = UnlockSessionManager()
+        val tiktok = "com.ss.android.ugc.trill"
+        val instagram = "com.instagram.android"
+
+        session.markUnlocked(tiktok)
+        session.markUnlocked(instagram)
+        assertTrue(session.isUnlocked(tiktok, RelockPolicy.ON_SCREEN_OFF))
+        assertTrue(session.isUnlocked(instagram, RelockPolicy.ON_SCREEN_OFF))
+
+        // Simulate TikTok being reinstalled during the same screen-on session
+        session.revokeUnlock(tiktok)
+        assertFalse(session.isUnlocked(tiktok, RelockPolicy.ON_SCREEN_OFF))
+        assertTrue(session.isUnlocked(instagram, RelockPolicy.ON_SCREEN_OFF))
+    }
 }

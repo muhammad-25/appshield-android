@@ -53,6 +53,11 @@ class UnlockSessionManager(
     }
 
     @Synchronized
+    fun revokeUnlock(key: String) {
+        unlockedAtByKey.remove(key)
+    }
+
+    @Synchronized
     fun lockAll() {
         unlockedAtByKey.clear()
         lastForegroundPackage = null

@@ -14,13 +14,21 @@ import java.util.ArrayDeque
 
 class AppBlockerAccessibilityService : AccessibilityService() {
 
-    private val screenOffReceiver = ScreenOffReceiver()
+    private lateinit var overlayLockController: OverlayLockController
+    private val screenOffReceiver = ScreenOffReceiver {
+        if (::overlayLockController.isInitialized) {
+            overlayLockController.dismiss()
+        }
+    }
     private var receiverRegistered = false
     private var lastLaunchedTarget: String? = null
     private var lastLaunchTimeMs: Long = 0L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (!::overlayLockController.isInitialized) {
+            overlayLockController = OverlayLockController(this)
+        }
         if (!receiverRegistered) {
             val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -31,24 +39,37 @@ class AppBlockerAccessibilityService : AccessibilityService() {
             }
             receiverRegistered = true
         }
+        if (AppContainer.get(this).passwordManager.hasPassword()) {
+            ProtectionForegroundService.start(this)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val eventType = event.eventType
         if (eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            eventType != AccessibilityEvent.TYPE_WINDOWS_CHANGED
         ) {
             return
         }
 
-        val packageName = event.packageName?.toString() ?: return
-        if (packageName == this.packageName) return
-        if (isLockScreenVisible) return
-        if (isIgnoredSystemOrImePackage(packageName)) return
-
         val container = AppContainer.get(this)
         if (!container.passwordManager.hasPassword()) return
+
+        // Keep foreground protection alive whenever Accessibility receives events
+        if (!ProtectionForegroundService.isRunning) {
+            ProtectionForegroundService.start(this)
+        }
+
+        if (isLockScreenVisible) return
+        if (::overlayLockController.isInitialized && overlayLockController.isShowing) return
+
+        val packageName = event.packageName?.toString()
+            ?: rootInActiveWindow?.packageName?.toString()
+            ?: return
+        if (packageName == this.packageName) return
+        if (isIgnoredSystemOrImePackage(packageName)) return
 
         val prefs = container.preferencesRepository
         val sessionManager = container.unlockSessionManager
@@ -92,11 +113,17 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        if (::overlayLockController.isInitialized) {
+            overlayLockController.dismiss()
+        }
         unregisterScreenOffReceiver()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        if (::overlayLockController.isInitialized) {
+            overlayLockController.dismiss()
+        }
         unregisterScreenOffReceiver()
         super.onDestroy()
     }
@@ -167,6 +194,19 @@ class AppBlockerAccessibilityService : AccessibilityService() {
         lastLaunchedTarget = targetKey
         lastLaunchTimeMs = now
 
+        // Primary path: system overlay window (immune to background activity launch blocks)
+        if (::overlayLockController.isInitialized) {
+            val shownOverlay = overlayLockController.show(
+                targetPackage = targetPackage,
+                isSettingsGuard = isSettingsGuard,
+                onGoHome = { goHome() }
+            )
+            if (shownOverlay) {
+                return
+            }
+        }
+
+        // Fallback path: standard LockScreenActivity (if overlay permission not granted)
         val intent = Intent(this, LockScreenActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -176,7 +216,18 @@ class AppBlockerAccessibilityService : AccessibilityService() {
             putExtra(EXTRA_TARGET_PACKAGE, targetPackage)
             putExtra(EXTRA_IS_SETTINGS_GUARD, isSettingsGuard)
         }
-        startActivity(intent)
+        runCatching { startActivity(intent) }.onFailure {
+            goHome()
+        }
+    }
+
+    private fun goHome() {
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        runCatching { startActivity(homeIntent) }
     }
 
     companion object {

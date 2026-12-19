@@ -55,6 +55,7 @@ fun DashboardScreen(
     onEnableAccessibility: () -> Unit,
     onEnableOverlay: () -> Unit,
     onEnableDeviceAdmin: () -> Unit,
+    onEnableBatteryOptimization: () -> Unit = {},
     onOpenAppList: () -> Unit
 ) {
     LazyColumn(
@@ -113,7 +114,7 @@ fun DashboardScreen(
         item {
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "Izin Proteksi Wajib (${protectionStatus.grantedCount}/3)",
+                text = "Izin Proteksi Wajib (${protectionStatus.grantedCount}/${protectionStatus.totalCount})",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
@@ -146,6 +147,16 @@ fun DashboardScreen(
                 granted = protectionStatus.deviceAdminActive,
                 buttonText = "Aktifkan",
                 onAction = onEnableDeviceAdmin
+            )
+        }
+
+        item {
+            PermissionCard(
+                title = "Abaikan Penghemat Baterai",
+                description = "Menjaga AppShield tetap berjalan di latar belakang meski aplikasi ditutup atau di-swipe dari Recent Apps.",
+                granted = protectionStatus.batteryOptimizationIgnored,
+                buttonText = "Atur",
+                onAction = onEnableBatteryOptimization
             )
         }
 
@@ -291,7 +302,7 @@ private fun StatusHeroCard(protectionStatus: ProtectionStatus) {
                     text = if (allOk) {
                         "Semua izin wajib aktif. Aplikasi terpilih dan pengaturan sensitif terlindungi password."
                     } else {
-                        "Aktifkan ${3 - protectionStatus.grantedCount} izin lagi agar pemblokiran dan anti-uninstall berjalan maksimal."
+                        "Aktifkan ${protectionStatus.totalCount - protectionStatus.grantedCount} izin lagi agar pemblokiran dan anti-uninstall berjalan maksimal."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.92f)

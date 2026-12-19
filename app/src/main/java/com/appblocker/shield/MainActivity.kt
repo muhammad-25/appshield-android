@@ -1,10 +1,16 @@
 package com.appblocker.shield
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -31,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.Lifecycle
@@ -40,6 +47,7 @@ import com.appblocker.shield.data.AppContainer
 import com.appblocker.shield.data.InstalledAppInfo
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.service.PermissionStatusHelper
+import com.appblocker.shield.service.ProtectionForegroundService
 import com.appblocker.shield.ui.applist.AppListScreen
 import com.appblocker.shield.ui.auth.AppAuthScreen
 import com.appblocker.shield.ui.components.UpdateDialog
@@ -96,6 +104,9 @@ class MainActivity : ComponentActivity() {
                     },
                     buildDeviceAdminIntent = {
                         PermissionStatusHelper.buildDeviceAdminIntent(this@MainActivity)
+                    },
+                    buildBatteryOptimizationIntent = {
+                        PermissionStatusHelper.buildBatteryOptimizationIntent(this@MainActivity)
                     }
                 )
             }
@@ -112,7 +123,8 @@ private fun AppShieldRoot(
     refreshProtectionStatus: () -> com.appblocker.shield.service.ProtectionStatus,
     buildAccessibilityIntent: () -> Intent,
     buildOverlayIntent: () -> Intent,
-    buildDeviceAdminIntent: () -> Intent
+    buildDeviceAdminIntent: () -> Intent,
+    buildBatteryOptimizationIntent: () -> Intent
 ) {
     var hasPassword by remember { mutableStateOf(container.passwordManager.hasPassword()) }
     var isAuthenticated by remember { mutableStateOf(false) }
@@ -241,6 +253,12 @@ private fun AppShieldRoot(
 
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
     var isLoadingApps by remember { mutableStateOf(true) }
+    var hasRequestedNotification by remember { mutableStateOf(false) }
+
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
 
     LaunchedEffect(Unit) {
         isLoadingApps = true
@@ -251,9 +269,24 @@ private fun AppShieldRoot(
     }
 
     LaunchedEffect(isAuthenticated) {
-        if (isAuthenticated && !hasAutoCheckedUpdate) {
-            hasAutoCheckedUpdate = true
-            runUpdateCheck(manual = false)
+        if (isAuthenticated) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasRequestedNotification) {
+                hasRequestedNotification = true
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            if (protectionStatus.accessibilityEnabled) {
+                ProtectionForegroundService.start(context)
+            }
+            if (!hasAutoCheckedUpdate) {
+                hasAutoCheckedUpdate = true
+                runUpdateCheck(manual = false)
+            }
         }
     }
 
@@ -327,6 +360,9 @@ private fun AppShieldRoot(
                     },
                     onEnableDeviceAdmin = {
                         onLaunchSystemScreen(buildDeviceAdminIntent())
+                    },
+                    onEnableBatteryOptimization = {
+                        onLaunchSystemScreen(buildBatteryOptimizationIntent())
                     },
                     onOpenAppList = { selectedTab = AppTab.APPS }
                 )
