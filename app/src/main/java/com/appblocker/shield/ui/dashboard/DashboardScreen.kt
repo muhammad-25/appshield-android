@@ -42,12 +42,15 @@ import com.appblocker.shield.ui.theme.AmberContainerLight
 import com.appblocker.shield.ui.theme.AmberWarning
 import com.appblocker.shield.ui.theme.EmeraldContainerLight
 import com.appblocker.shield.ui.theme.EmeraldSuccess
+import com.appblocker.shield.update.UpdateInfo
 
 @Composable
 fun DashboardScreen(
     protectionStatus: ProtectionStatus,
     blockedCount: Int,
     antiUninstallEnabled: Boolean,
+    availableUpdate: UpdateInfo? = null,
+    onOpenUpdateDialog: () -> Unit = {},
     onToggleAntiUninstall: (Boolean) -> Unit,
     onEnableAccessibility: () -> Unit,
     onEnableOverlay: () -> Unit,
@@ -61,6 +64,48 @@ fun DashboardScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (availableUpdate != null) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Pembaruan Tersedia (v${availableUpdate.versionName})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "Perbarui langsung tanpa menghapus data atau password.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onOpenUpdateDialog,
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Text("Perbarui")
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             StatusHeroCard(protectionStatus = protectionStatus)
         }

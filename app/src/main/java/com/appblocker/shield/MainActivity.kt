@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -24,8 +25,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -39,12 +42,17 @@ import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.service.PermissionStatusHelper
 import com.appblocker.shield.ui.applist.AppListScreen
 import com.appblocker.shield.ui.auth.AppAuthScreen
+import com.appblocker.shield.ui.components.UpdateDialog
 import com.appblocker.shield.ui.dashboard.DashboardScreen
 import com.appblocker.shield.ui.settings.SettingsScreen
 import com.appblocker.shield.ui.setup.SetupPasswordScreen
 import com.appblocker.shield.ui.theme.AppShieldTheme
+import com.appblocker.shield.update.UpdateCheckResult
+import com.appblocker.shield.update.UpdateInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 private enum class AppTab(val label: String) {
     HOME("Beranda"),
@@ -58,6 +66,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         val container = AppContainer.get(this)
 
         setContent {
@@ -110,12 +119,86 @@ private fun AppShieldRoot(
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var protectionStatus by remember { mutableStateOf(refreshProtectionStatus()) }
 
+    val updateManager = container.appUpdateManager
+    val coroutineScope = rememberCoroutineScope()
+    val currentVersion = BuildConfig.VERSION_NAME
+
+    var hasAutoCheckedUpdate by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+    var showUpdateDialog by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var downloadErrorMessage by remember { mutableStateOf<String?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+
+    fun runUpdateCheck(manual: Boolean) {
+        if (isCheckingUpdate) return
+        isCheckingUpdate = true
+        updateStatusMessage = null
+        coroutineScope.launch {
+            when (val result = updateManager.checkForUpdate(currentVersion)) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    availableUpdate = result.info
+                    updateStatusMessage = "Versi baru v${result.info.versionName} tersedia."
+                    if (manual) showUpdateDialog = true
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    availableUpdate = null
+                    updateStatusMessage = "Aplikasi sudah versi terbaru (v$currentVersion)."
+                }
+                is UpdateCheckResult.Error -> {
+                    if (manual) {
+                        updateStatusMessage = result.message
+                    }
+                }
+            }
+            isCheckingUpdate = false
+        }
+    }
+
+    fun launchApkInstaller(file: File) {
+        if (updateManager.canInstallPackages()) {
+            needsInstallPermission = false
+            onLaunchSystemScreen(updateManager.buildInstallApkIntent(file))
+        } else {
+            needsInstallPermission = true
+        }
+    }
+
+    fun startUpdateDownload(info: UpdateInfo) {
+        if (isDownloadingUpdate) return
+        isDownloadingUpdate = true
+        downloadProgress = 0
+        downloadErrorMessage = null
+        needsInstallPermission = false
+        downloadedApkFile = null
+
+        coroutineScope.launch {
+            val result = updateManager.downloadApk(info.apkDownloadUrl) { percent ->
+                downloadProgress = percent
+            }
+            isDownloadingUpdate = false
+            result.onSuccess { file ->
+                downloadedApkFile = file
+                launchApkInstaller(file)
+            }.onFailure { err ->
+                downloadErrorMessage = err.message ?: "Gagal mengunduh file pembaruan."
+            }
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     protectionStatus = refreshProtectionStatus()
+                    if (needsInstallPermission && updateManager.canInstallPackages()) {
+                        needsInstallPermission = false
+                    }
                     consumeSuppressRelock()
                 }
                 Lifecycle.Event.ON_STOP -> {
@@ -165,6 +248,13 @@ private fun AppShieldRoot(
             container.installedAppsRepository.loadLaunchableApps()
         }
         isLoadingApps = false
+    }
+
+    LaunchedEffect(isAuthenticated) {
+        if (isAuthenticated && !hasAutoCheckedUpdate) {
+            hasAutoCheckedUpdate = true
+            runUpdateCheck(manual = false)
+        }
     }
 
     Scaffold(
@@ -224,6 +314,8 @@ private fun AppShieldRoot(
                     protectionStatus = protectionStatus,
                     blockedCount = blockedPackages.size,
                     antiUninstallEnabled = antiUninstallEnabled,
+                    availableUpdate = availableUpdate,
+                    onOpenUpdateDialog = { showUpdateDialog = true },
                     onToggleAntiUninstall = {
                         container.preferencesRepository.setAntiUninstallEnabled(it)
                     },
@@ -251,6 +343,12 @@ private fun AppShieldRoot(
                     relockPolicy = relockPolicy,
                     strictSettingsLock = strictSettingsLock,
                     antiUninstallEnabled = antiUninstallEnabled,
+                    currentVersion = currentVersion,
+                    isCheckingUpdate = isCheckingUpdate,
+                    updateStatusMessage = updateStatusMessage,
+                    availableUpdate = availableUpdate,
+                    onCheckForUpdate = { runUpdateCheck(manual = true) },
+                    onOpenUpdateDialog = { showUpdateDialog = true },
                     onSelectRelockPolicy = {
                         container.preferencesRepository.setRelockPolicy(it)
                     },
@@ -260,5 +358,27 @@ private fun AppShieldRoot(
                 )
             }
         }
+    }
+
+    val pendingUpdate = availableUpdate
+    if (showUpdateDialog && pendingUpdate != null) {
+        UpdateDialog(
+            currentVersion = currentVersion,
+            updateInfo = pendingUpdate,
+            isDownloading = isDownloadingUpdate,
+            downloadProgress = downloadProgress,
+            downloadedFile = downloadedApkFile,
+            errorMessage = downloadErrorMessage,
+            needsInstallPermission = needsInstallPermission,
+            onStartDownload = { startUpdateDownload(pendingUpdate) },
+            onInstallNow = { file -> launchApkInstaller(file) },
+            onGrantInstallPermission = {
+                onLaunchSystemScreen(updateManager.buildInstallPermissionIntent())
+            },
+            onDismiss = {
+                showUpdateDialog = false
+                downloadErrorMessage = null
+            }
+        )
     }
 }

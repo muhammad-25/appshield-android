@@ -1,6 +1,6 @@
 # AppShield
 
-**AppShield** adalah aplikasi Android native (**Kotlin + Jetpack Compose + Material 3**) untuk memblokir aplikasi pilihan agar hanya dapat dibuka dengan **password teks (huruf & angka)**, dilengkapi proteksi **anti-uninstall** berlapis menggunakan **Device Administrator** dan **Settings/Installer Guard**.
+**AppShield** adalah aplikasi Android native (**Kotlin + Jetpack Compose + Material 3**) untuk memblokir aplikasi pilihan agar hanya dapat dibuka dengan **password teks (huruf & angka)**, dilengkapi proteksi **anti-uninstall** berlapis menggunakan **Device Administrator** dan **Settings/Installer Guard**, serta **pembaruan otomatis dari dalam aplikasi (In-App Auto-Updater)** melalui **GitHub Releases**.
 
 ## Fitur Utama
 
@@ -13,6 +13,10 @@
 - **Proteksi Anti-Uninstall (2 Lapis)**:
   - **Device Administrator (`BlockerDeviceAdminReceiver`)**: Mencegah tombol uninstall menghapus aplikasi secara langsung.
   - **Settings & Installer Guard**: Mengunci halaman sensitif seperti *App Info*, *Device Admin*, *Accessibility Settings*, dan dialog *Uninstall / Force Stop* dengan password. Tersedia juga **Strict Mode** untuk mengunci seluruh menu Pengaturan.
+- **In-App Auto-Updater (GitHub Releases)**:
+  - Mengecek pembaruan otomatis saat aplikasi dibuka (setelah verifikasi password) dan tersedia tombol manual **Cek Update** di menu **Pengaturan**.
+  - Mengunduh APK terbaru dengan indikator progres lalu membuka installer Android untuk menimpa versi lama **tanpa menghapus data maupun password**.
+  - Ditandatangani dengan **Release Keystore permanen** sehingga semua update di masa depan selalu kompatibel.
 - **Aturan Kunci Ulang (*Relock Policy*)**:
   - *Saat layar mati* (`ON_SCREEN_OFF`)
   - *Langsung saat keluar aplikasi* (`IMMEDIATE`)
@@ -24,12 +28,32 @@
 - **Bahasa**: Kotlin (`2.2.10`)
 - **UI**: Jetpack Compose + Material 3 (Compose BOM `2026.02.01`)
 - **Build System**: Gradle `9.3.1` + Android Gradle Plugin `9.1.0`
+- **CI/CD**: GitHub Actions (`.github/workflows/release.yml`)
 - **SDK**: `minSdk 26` (Android 8.0+), `targetSdk 35`, `compileSdk 36`
 - **Testing**: JUnit `4.13.2`
 
-## Cara Build & Menjalankan Unit Test
+## Cara Merilis Update Baru (Otomatis)
 
-Pastikan **JDK 17+** dan **Android SDK** (`platform android-36`) sudah terpasang, lalu jalankan dari root proyek:
+Setiap kali ada perubahan kode dan Anda ingin aplikasi di HP menampilkan tombol **Perbarui**:
+
+1. Naikkan `versionCode` dan `versionName` di `app/build.gradle.kts` (mis. `versionCode = 3`, `versionName = "1.2.0"`).
+2. Commit & push ke branch `main`:
+   ```bash
+   git add .
+   git commit -m "Release v1.2.0"
+   git push origin main
+   ```
+3. Buat dan push tag versi:
+   ```bash
+   git tag v1.2.0
+   git push origin v1.2.0
+   ```
+
+GitHub Actions akan otomatis menjalankan unit test, membangun APK release bertanda tangan permanen, dan mempublikasikannya ke **GitHub Releases**. Setelah itu, aplikasi AppShield di HP otomatis mendeteksi versi baru saat dibuka.
+
+> **Penting:** File `appshield-release.jks` dan `keystore.properties` sengaja dikecualikan dari git (`.gitignore`) demi keamanan. Simpan cadangan file keystore tersebut di tempat aman — jangan sampai hilang karena diperlukan agar update berikutnya tetap dapat menimpa aplikasi lama.
+
+## Cara Build & Menjalankan Unit Test Secara Lokal
 
 ```bash
 # Menjalankan unit test
@@ -37,16 +61,16 @@ Pastikan **JDK 17+** dan **Android SDK** (`platform android-36`) sudah terpasang
 
 # Membangun APK debug
 ./gradlew assembleDebug
+
+# Membangun APK release (menggunakan keystore.properties lokal)
+./gradlew assembleRelease
 ```
 
 Di Windows PowerShell:
 
 ```powershell
-.\gradlew.bat testDebugUnitTest
-.\gradlew.bat assembleDebug
+.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease
 ```
-
-Output APK debug berada di `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Pengaturan Izin di Perangkat Android
 
@@ -57,6 +81,7 @@ Setelah memasang APK:
    - **Tampil di Atas Aplikasi Lain (Overlay)** — memastikan layar kunci muncul dengan cepat.
    - **Device Administrator** — mencegah penghapusan langsung aplikasi.
 3. Buka tab **Aplikasi**, lalu aktifkan toggle pada aplikasi yang ingin dikunci.
+4. Saat melakukan **update pertama kali dari dalam aplikasi**, Android akan meminta izin **"Pasang aplikasi tidak dikenal"** khusus untuk AppShield.
 
 ## Catatan Keamanan Android
 
@@ -65,6 +90,7 @@ Kombinasi **Device Administrator** dan **Settings Guard** efektif mencegah pengh
 ## Struktur Proyek
 
 ```text
+.github/workflows/release.yml
 app/src/
 ├── main/
 │   ├── AndroidManifest.xml
@@ -72,7 +98,7 @@ app/src/
 │   │   ├── drawable/
 │   │   ├── mipmap-anydpi-v26/
 │   │   ├── values/
-│   │   └── xml/
+│   │   └── xml/ (accessibility_service_config, device_admin_policies, file_paths)
 │   └── java/com/appblocker/shield/
 │       ├── MainActivity.kt
 │       ├── data/
@@ -87,16 +113,21 @@ app/src/
 │       │   ├── BootReceiver.kt
 │       │   ├── PermissionStatusHelper.kt
 │       │   └── ScreenOffReceiver.kt
+│       ├── update/
+│       │   ├── AppUpdateManager.kt
+│       │   ├── AppVersionComparator.kt
+│       │   └── GitHubReleaseParser.kt
 │       └── ui/
 │           ├── applist/AppListScreen.kt
 │           ├── auth/AppAuthScreen.kt
-│           ├── components/
+│           ├── components/ (DrawableImage, PasswordTextField, UpdateDialog)
 │           ├── dashboard/DashboardScreen.kt
 │           ├── lockscreen/LockScreenActivity.kt
 │           ├── settings/SettingsScreen.kt
 │           ├── setup/SetupPasswordScreen.kt
 │           └── theme/Theme.kt
 └── test/java/com/appblocker/shield/
+    ├── AppUpdateManagerTest.kt
     ├── PasswordManagerTest.kt
     └── UnlockSessionManagerTest.kt
 ```

@@ -1,6 +1,7 @@
 package com.appblocker.shield.data
 
 import android.content.Context
+import com.appblocker.shield.update.AppUpdateManager
 
 class AppContainer private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -9,6 +10,7 @@ class AppContainer private constructor(context: Context) {
     val preferencesRepository = PreferencesRepository(appContext)
     val unlockSessionManager = UnlockSessionManager()
     val installedAppsRepository = InstalledAppsRepository(appContext)
+    val appUpdateManager = AppUpdateManager(appContext)
 
     companion object {
         @Volatile

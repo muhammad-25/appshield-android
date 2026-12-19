@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,6 +19,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +45,7 @@ import com.appblocker.shield.data.PasswordManager
 import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.ui.components.PasswordTextField
 import com.appblocker.shield.ui.theme.EmeraldSuccess
+import com.appblocker.shield.update.UpdateInfo
 
 @Composable
 fun SettingsScreen(
@@ -49,6 +53,12 @@ fun SettingsScreen(
     relockPolicy: RelockPolicy,
     strictSettingsLock: Boolean,
     antiUninstallEnabled: Boolean,
+    currentVersion: String = "1.0.0",
+    isCheckingUpdate: Boolean = false,
+    updateStatusMessage: String? = null,
+    availableUpdate: UpdateInfo? = null,
+    onCheckForUpdate: () -> Unit = {},
+    onOpenUpdateDialog: () -> Unit = {},
     onSelectRelockPolicy: (RelockPolicy) -> Unit,
     onToggleStrictSettingsLock: (Boolean) -> Unit
 ) {
@@ -206,6 +216,80 @@ fun SettingsScreen(
                         enabled = antiUninstallEnabled,
                         onCheckedChange = onToggleStrictSettingsLock
                     )
+                }
+            }
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = "Pembaruan Aplikasi",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Versi saat ini: v$currentVersion",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = when {
+                                isCheckingUpdate -> "Memeriksa pembaruan di GitHub..."
+                                availableUpdate != null -> "Versi baru v${availableUpdate.versionName} tersedia!"
+                                updateStatusMessage != null -> updateStatusMessage
+                                else -> "Periksa dan pasang pembaruan langsung dari dalam aplikasi."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (availableUpdate != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    when {
+                        isCheckingUpdate -> {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(24.dp),
+                                strokeWidth = 2.5.dp
+                            )
+                        }
+                        availableUpdate != null -> {
+                            Button(
+                                onClick = onOpenUpdateDialog,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text("Perbarui")
+                            }
+                        }
+                        else -> {
+                            FilledTonalButton(
+                                onClick = onCheckForUpdate,
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text("Cek Update")
+                            }
+                        }
+                    }
                 }
             }
         }
