@@ -14,11 +14,8 @@ import java.util.ArrayDeque
 
 class AppBlockerAccessibilityService : AccessibilityService() {
 
-    private lateinit var overlayLockController: OverlayLockController
     private val screenOffReceiver = ScreenOffReceiver {
-        if (::overlayLockController.isInitialized) {
-            overlayLockController.dismiss()
-        }
+        AppContainer.get(this).overlayLockController.dismiss()
     }
     private var receiverRegistered = false
     private var lastLaunchedTarget: String? = null
@@ -26,9 +23,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        if (!::overlayLockController.isInitialized) {
-            overlayLockController = OverlayLockController(this)
-        }
+        isConnected = true
         if (!receiverRegistered) {
             val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -63,7 +58,7 @@ class AppBlockerAccessibilityService : AccessibilityService() {
         }
 
         if (isLockScreenVisible) return
-        if (::overlayLockController.isInitialized && overlayLockController.isShowing) return
+        if (container.overlayLockController.isShowing) return
 
         val packageName = event.packageName?.toString()
             ?: rootInActiveWindow?.packageName?.toString()
@@ -113,17 +108,15 @@ class AppBlockerAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
-        if (::overlayLockController.isInitialized) {
-            overlayLockController.dismiss()
-        }
+        isConnected = false
+        AppContainer.get(this).overlayLockController.dismiss()
         unregisterScreenOffReceiver()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
-        if (::overlayLockController.isInitialized) {
-            overlayLockController.dismiss()
-        }
+        isConnected = false
+        AppContainer.get(this).overlayLockController.dismiss()
         unregisterScreenOffReceiver()
         super.onDestroy()
     }
@@ -195,15 +188,13 @@ class AppBlockerAccessibilityService : AccessibilityService() {
         lastLaunchTimeMs = now
 
         // Primary path: system overlay window (immune to background activity launch blocks)
-        if (::overlayLockController.isInitialized) {
-            val shownOverlay = overlayLockController.show(
-                targetPackage = targetPackage,
-                isSettingsGuard = isSettingsGuard,
-                onGoHome = { goHome() }
-            )
-            if (shownOverlay) {
-                return
-            }
+        val shownOverlay = AppContainer.get(this).overlayLockController.show(
+            targetPackage = targetPackage,
+            isSettingsGuard = isSettingsGuard,
+            onGoHome = { goHome() }
+        )
+        if (shownOverlay) {
+            return
         }
 
         // Fallback path: standard LockScreenActivity (if overlay permission not granted)
@@ -239,6 +230,9 @@ class AppBlockerAccessibilityService : AccessibilityService() {
 
         @Volatile
         var isLockScreenVisible: Boolean = false
+
+        @Volatile
+        var isConnected: Boolean = false
 
         private val IGNORED_PACKAGES = setOf(
             "com.android.systemui",

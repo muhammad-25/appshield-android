@@ -1,6 +1,7 @@
 package com.appblocker.shield.data
 
 import android.content.Context
+import com.appblocker.shield.service.OverlayLockController
 import com.appblocker.shield.update.AppUpdateManager
 
 class AppContainer private constructor(context: Context) {
@@ -11,6 +12,7 @@ class AppContainer private constructor(context: Context) {
     val unlockSessionManager = UnlockSessionManager()
     val installedAppsRepository = InstalledAppsRepository(appContext)
     val appUpdateManager = AppUpdateManager(appContext)
+    val overlayLockController = OverlayLockController(appContext)
 
     companion object {
         @Volatile

@@ -58,6 +58,23 @@ class OverlayLockController(private val context: Context) {
         if (isShowing) return true
         if (!Settings.canDrawOverlays(appContext)) return false
 
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post {
+                showOnMainThread(targetPackage, isSettingsGuard, onGoHome)
+            }
+            return true
+        }
+        return showOnMainThread(targetPackage, isSettingsGuard, onGoHome)
+    }
+
+    private fun showOnMainThread(
+        targetPackage: String,
+        isSettingsGuard: Boolean,
+        onGoHome: () -> Unit
+    ): Boolean {
+        if (isShowing) return true
+        if (!Settings.canDrawOverlays(appContext)) return false
+
         val container = AppContainer.get(appContext)
         val passwordManager = container.passwordManager
         val sessionManager = container.unlockSessionManager
@@ -423,6 +440,14 @@ class OverlayLockController(private val context: Context) {
     }
 
     fun dismiss() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { dismissOnMainThread() }
+            return
+        }
+        dismissOnMainThread()
+    }
+
+    private fun dismissOnMainThread() {
         cooldownRunnable?.let { mainHandler.removeCallbacks(it) }
         cooldownRunnable = null
 

@@ -1,5 +1,6 @@
 package com.appblocker.shield.service
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -12,39 +13,180 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import android.view.inputmethod.InputMethodManager
 import androidx.core.app.NotificationCompat
 import com.appblocker.shield.MainActivity
 import com.appblocker.shield.R
 import com.appblocker.shield.data.AppContainer
+import com.appblocker.shield.data.UnlockSessionManager
+import com.appblocker.shield.ui.lockscreen.LockScreenActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
- * Keeps AppShield alive in the background even when the user closes or swipes away
- * the main UI from Recent Apps, preventing aggressive OS process killing.
+ * Persistent foreground service keeping AppShield alive 24/7 even when closed or swiped
+ * from Recent Apps. Also runs a lightweight UsageStatsManager backup detector so blocking
+ * continues working even if an OEM (such as Infinix XOS) pauses AccessibilityService.
  */
 class ProtectionForegroundService : Service() {
 
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val foregroundDetector = ForegroundAppDetector()
+
     private var packageAddedReceiver: BroadcastReceiver? = null
+    private var screenOffReceiver: ScreenOffReceiver? = null
+    private var explicitStopRequested = false
+
+    private var lastLaunchedTarget: String? = null
+    private var lastLaunchTimeMs: Long = 0L
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
+        explicitStopRequested = false
         createNotificationChannel()
         startInForeground()
         registerPackageAddedReceiver()
+        registerScreenOffReceiver()
+        startBackupDetectorLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         isRunning = true
+        explicitStopRequested = false
         startInForeground()
         return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val container = AppContainer.get(applicationContext)
+        if (container.passwordManager.hasPassword()) {
+            scheduleRestart(applicationContext)
+            start(applicationContext)
+        }
+    }
+
     override fun onDestroy() {
+        serviceScope.cancel()
         unregisterPackageAddedReceiver()
+        unregisterScreenOffReceiver()
         isRunning = false
+
+        val shouldRestart = !explicitStopRequested &&
+            AppContainer.get(applicationContext).passwordManager.hasPassword()
+        if (shouldRestart) {
+            scheduleRestart(applicationContext)
+        }
         super.onDestroy()
+    }
+
+    private fun startBackupDetectorLoop() {
+        serviceScope.launch {
+            val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            while (isActive) {
+                delay(POLL_INTERVAL_MS)
+                runCatching {
+                    checkForegroundWithUsageStats(powerManager)
+                }
+            }
+        }
+    }
+
+    private fun checkForegroundWithUsageStats(powerManager: PowerManager?) {
+        if (powerManager?.isInteractive == false) return
+        if (!PermissionStatusHelper.hasUsageStatsPermission(this)) return
+
+        val container = AppContainer.get(this)
+        if (!container.passwordManager.hasPassword()) return
+        if (AppBlockerAccessibilityService.isLockScreenVisible) return
+        if (container.overlayLockController.isShowing) return
+
+        val pkg = foregroundDetector.getForegroundPackage(this) ?: return
+        if (pkg == packageName || isIgnoredSystemOrImePackage(pkg)) return
+
+        val prefs = container.preferencesRepository
+        val sessionManager = container.unlockSessionManager
+        val policy = prefs.relockPolicy.value
+        val isProtectedSystemPkg = pkg in AppBlockerAccessibilityService.PROTECTED_SYSTEM_PACKAGES
+
+        sessionManager.onForegroundAppChanged(
+            newPackage = pkg,
+            policy = policy,
+            isProtectedSystemPackage = isProtectedSystemPkg
+        )
+
+        if (prefs.isAppBlocked(pkg)) {
+            if (!sessionManager.isUnlocked(pkg, policy)) {
+                triggerLock(pkg, isSettingsGuard = false)
+            }
+            return
+        }
+
+        if (prefs.antiUninstallEnabled.value && isProtectedSystemPkg) {
+            if (sessionManager.isUnlocked(UnlockSessionManager.SETTINGS_GUARD_KEY, policy)) {
+                return
+            }
+            val shouldGuard = prefs.strictSettingsLock.value ||
+                pkg.contains("packageinstaller", ignoreCase = true)
+            if (shouldGuard) {
+                triggerLock(pkg, isSettingsGuard = true)
+            }
+        }
+    }
+
+    private fun triggerLock(targetPackage: String, isSettingsGuard: Boolean) {
+        val now = System.currentTimeMillis()
+        val targetKey = if (isSettingsGuard) UnlockSessionManager.SETTINGS_GUARD_KEY else targetPackage
+        if (targetKey == lastLaunchedTarget && now - lastLaunchTimeMs < LOCK_DEBOUNCE_MS) {
+            return
+        }
+        lastLaunchedTarget = targetKey
+        lastLaunchTimeMs = now
+
+        val container = AppContainer.get(this)
+        val shown = container.overlayLockController.show(
+            targetPackage = targetPackage,
+            isSettingsGuard = isSettingsGuard,
+            onGoHome = { goHome() }
+        )
+        if (!shown) {
+            val intent = Intent(this, LockScreenActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
+                putExtra(AppBlockerAccessibilityService.EXTRA_TARGET_PACKAGE, targetPackage)
+                putExtra(AppBlockerAccessibilityService.EXTRA_IS_SETTINGS_GUARD, isSettingsGuard)
+            }
+            runCatching { startActivity(intent) }.onFailure { goHome() }
+        }
+    }
+
+    private fun goHome() {
+        val homeIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_HOME)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        }
+        runCatching { startActivity(homeIntent) }
+    }
+
+    private fun isIgnoredSystemOrImePackage(packageName: String): Boolean {
+        if (packageName in IGNORED_PACKAGES) return true
+        val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager ?: return false
+        return runCatching {
+            imm.enabledInputMethodList.any { it.packageName == packageName }
+        }.getOrDefault(false)
     }
 
     private fun startInForeground() {
@@ -112,7 +254,6 @@ class ProtectionForegroundService : Service() {
             override fun onReceive(context: Context, intent: Intent?) {
                 if (intent?.action != Intent.ACTION_PACKAGE_ADDED) return
                 val pkg = intent.data?.schemeSpecificPart ?: return
-                // Clear any previous temporary unlock session when a blocked app is reinstalled
                 AppContainer.get(context).unlockSessionManager.revokeUnlock(pkg)
             }
         }
@@ -135,9 +276,43 @@ class ProtectionForegroundService : Service() {
         }
     }
 
+    private fun registerScreenOffReceiver() {
+        if (screenOffReceiver != null) return
+        val receiver = ScreenOffReceiver {
+            foregroundDetector.reset()
+            AppContainer.get(this).overlayLockController.dismiss()
+        }
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, filter)
+        }
+        screenOffReceiver = receiver
+    }
+
+    private fun unregisterScreenOffReceiver() {
+        screenOffReceiver?.let {
+            runCatching { unregisterReceiver(it) }
+            screenOffReceiver = null
+        }
+    }
+
     companion object {
         private const val CHANNEL_ID = "appshield_protection_channel"
         private const val NOTIFICATION_ID = 1001
+        private const val RESTART_REQUEST_CODE = 2001
+        private const val POLL_INTERVAL_MS = 500L
+        private const val LOCK_DEBOUNCE_MS = 400L
+        private const val RESTART_DELAY_MS = 1000L
+
+        private val IGNORED_PACKAGES = setOf(
+            "com.android.systemui",
+            "com.google.android.inputmethod.latin",
+            "com.samsung.android.honeyboard",
+            "com.touchtype.swiftkey"
+        )
 
         @Volatile
         var isRunning: Boolean = false
@@ -148,6 +323,23 @@ class ProtectionForegroundService : Service() {
             val intent = Intent(appContext, ProtectionForegroundService::class.java)
             runCatching {
                 appContext.startForegroundService(intent)
+            }
+        }
+
+        fun scheduleRestart(context: Context) {
+            val appContext = context.applicationContext
+            val alarmManager =
+                appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val restartIntent = Intent(appContext, ServiceRestartReceiver::class.java)
+            val pendingIntent = PendingIntent.getBroadcast(
+                appContext,
+                RESTART_REQUEST_CODE,
+                restartIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val triggerAt = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
+            runCatching {
+                alarmManager.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pendingIntent)
             }
         }
 

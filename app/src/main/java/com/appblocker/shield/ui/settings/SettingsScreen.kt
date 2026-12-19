@@ -53,6 +53,7 @@ fun SettingsScreen(
     relockPolicy: RelockPolicy,
     strictSettingsLock: Boolean,
     antiUninstallEnabled: Boolean,
+    hideFromRecents: Boolean = true,
     currentVersion: String = "1.0.0",
     isCheckingUpdate: Boolean = false,
     updateStatusMessage: String? = null,
@@ -60,7 +61,8 @@ fun SettingsScreen(
     onCheckForUpdate: () -> Unit = {},
     onOpenUpdateDialog: () -> Unit = {},
     onSelectRelockPolicy: (RelockPolicy) -> Unit,
-    onToggleStrictSettingsLock: (Boolean) -> Unit
+    onToggleStrictSettingsLock: (Boolean) -> Unit,
+    onToggleHideFromRecents: (Boolean) -> Unit = {}
 ) {
     var showChangePasswordDialog by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -215,6 +217,40 @@ fun SettingsScreen(
                         checked = strictSettingsLock,
                         enabled = antiUninstallEnabled,
                         onCheckedChange = onToggleStrictSettingsLock
+                    )
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Sembunyikan dari Recent Apps",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Mencegah AppShield ikut tertutup saat Anda menghapus atau membersihkan Recent Apps.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = hideFromRecents,
+                        onCheckedChange = onToggleHideFromRecents
                     )
                 }
             }

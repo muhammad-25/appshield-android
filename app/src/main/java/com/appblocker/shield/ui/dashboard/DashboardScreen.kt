@@ -50,12 +50,16 @@ fun DashboardScreen(
     blockedCount: Int,
     antiUninstallEnabled: Boolean,
     availableUpdate: UpdateInfo? = null,
+    oemBrandLabel: String = "Sistem Android",
+    oemAutostartGuidance: String = "",
     onOpenUpdateDialog: () -> Unit = {},
     onToggleAntiUninstall: (Boolean) -> Unit,
     onEnableAccessibility: () -> Unit,
     onEnableOverlay: () -> Unit,
     onEnableDeviceAdmin: () -> Unit,
     onEnableBatteryOptimization: () -> Unit = {},
+    onEnableUsageAccess: () -> Unit = {},
+    onOpenOemAutostart: () -> Unit = {},
     onOpenAppList: () -> Unit
 ) {
     LazyColumn(
@@ -158,6 +162,55 @@ fun DashboardScreen(
                 buttonText = "Atur",
                 onAction = onEnableBatteryOptimization
             )
+        }
+
+        item {
+            PermissionCard(
+                title = "Akses Penggunaan (Dual-Engine)",
+                description = "Tetap mendeteksi & memblokir aplikasi (seperti TikTok) meski sistem HP menidurkan Accessibility di latar belakang.",
+                granted = protectionStatus.usageAccessEnabled,
+                buttonText = "Aktifkan",
+                onAction = onEnableUsageAccess
+            )
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Autostart ($oemBrandLabel)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = oemAutostartGuidance.ifBlank {
+                                "Izinkan AppShield berjalan otomatis di latar belakang pada pengaturan pabrikan HP."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    FilledTonalButton(
+                        onClick = onOpenOemAutostart,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Text("Buka")
+                    }
+                }
+            }
         }
 
         item {
@@ -306,6 +359,17 @@ private fun StatusHeroCard(protectionStatus: ProtectionStatus) {
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.92f)
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = if (protectionStatus.engineActive) {
+                        "Mesin pemblokir: Aktif di latar belakang"
+                    } else {
+                        "Mesin pemblokir: Belum aktif"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White.copy(alpha = 0.95f)
                 )
             }
         }

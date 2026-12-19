@@ -1,6 +1,7 @@
 package com.appblocker.shield
 
 import android.Manifest
+import android.app.ActivityManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -46,6 +47,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.appblocker.shield.data.AppContainer
 import com.appblocker.shield.data.InstalledAppInfo
 import com.appblocker.shield.data.UnlockSessionManager
+import com.appblocker.shield.service.OemAutostartHelper
 import com.appblocker.shield.service.PermissionStatusHelper
 import com.appblocker.shield.service.ProtectionForegroundService
 import com.appblocker.shield.ui.applist.AppListScreen
@@ -76,6 +78,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val container = AppContainer.get(this)
+        applyExcludeFromRecents(container.preferencesRepository.hideFromRecents.value)
 
         setContent {
             AppShieldTheme {
@@ -107,8 +110,29 @@ class MainActivity : ComponentActivity() {
                     },
                     buildBatteryOptimizationIntent = {
                         PermissionStatusHelper.buildBatteryOptimizationIntent(this@MainActivity)
+                    },
+                    buildUsageAccessIntent = {
+                        PermissionStatusHelper.buildUsageAccessSettingsIntent()
+                    },
+                    onApplyHideFromRecents = { exclude ->
+                        applyExcludeFromRecents(exclude)
                     }
                 )
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val exclude = AppContainer.get(this).preferencesRepository.hideFromRecents.value
+        applyExcludeFromRecents(exclude)
+    }
+
+    private fun applyExcludeFromRecents(exclude: Boolean) {
+        val am = getSystemService(ACTIVITY_SERVICE) as? ActivityManager ?: return
+        runCatching {
+            am.appTasks.forEach { task ->
+                task.setExcludeFromRecents(exclude)
             }
         }
     }
@@ -124,7 +148,9 @@ private fun AppShieldRoot(
     buildAccessibilityIntent: () -> Intent,
     buildOverlayIntent: () -> Intent,
     buildDeviceAdminIntent: () -> Intent,
-    buildBatteryOptimizationIntent: () -> Intent
+    buildBatteryOptimizationIntent: () -> Intent,
+    buildUsageAccessIntent: () -> Intent,
+    onApplyHideFromRecents: (Boolean) -> Unit
 ) {
     var hasPassword by remember { mutableStateOf(container.passwordManager.hasPassword()) }
     var isAuthenticated by remember { mutableStateOf(false) }
@@ -249,6 +275,7 @@ private fun AppShieldRoot(
     val blockedPackages by container.preferencesRepository.blockedPackages.collectAsState()
     val antiUninstallEnabled by container.preferencesRepository.antiUninstallEnabled.collectAsState()
     val strictSettingsLock by container.preferencesRepository.strictSettingsLock.collectAsState()
+    val hideFromRecents by container.preferencesRepository.hideFromRecents.collectAsState()
     val relockPolicy by container.preferencesRepository.relockPolicy.collectAsState()
 
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
@@ -256,6 +283,7 @@ private fun AppShieldRoot(
     var hasRequestedNotification by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
+    val oemAutostartInfo = remember(context) { OemAutostartHelper.resolve(context) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { _ -> }
@@ -280,7 +308,7 @@ private fun AppShieldRoot(
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            if (protectionStatus.accessibilityEnabled) {
+            if (protectionStatus.accessibilityEnabled || protectionStatus.usageAccessEnabled) {
                 ProtectionForegroundService.start(context)
             }
             if (!hasAutoCheckedUpdate) {
@@ -348,6 +376,8 @@ private fun AppShieldRoot(
                     blockedCount = blockedPackages.size,
                     antiUninstallEnabled = antiUninstallEnabled,
                     availableUpdate = availableUpdate,
+                    oemBrandLabel = oemAutostartInfo.deviceBrandLabel,
+                    oemAutostartGuidance = oemAutostartInfo.guidanceText,
                     onOpenUpdateDialog = { showUpdateDialog = true },
                     onToggleAntiUninstall = {
                         container.preferencesRepository.setAntiUninstallEnabled(it)
@@ -364,6 +394,12 @@ private fun AppShieldRoot(
                     onEnableBatteryOptimization = {
                         onLaunchSystemScreen(buildBatteryOptimizationIntent())
                     },
+                    onEnableUsageAccess = {
+                        onLaunchSystemScreen(buildUsageAccessIntent())
+                    },
+                    onOpenOemAutostart = {
+                        onLaunchSystemScreen(oemAutostartInfo.intent)
+                    },
                     onOpenAppList = { selectedTab = AppTab.APPS }
                 )
                 AppTab.APPS -> AppListScreen(
@@ -379,6 +415,7 @@ private fun AppShieldRoot(
                     relockPolicy = relockPolicy,
                     strictSettingsLock = strictSettingsLock,
                     antiUninstallEnabled = antiUninstallEnabled,
+                    hideFromRecents = hideFromRecents,
                     currentVersion = currentVersion,
                     isCheckingUpdate = isCheckingUpdate,
                     updateStatusMessage = updateStatusMessage,
@@ -390,6 +427,10 @@ private fun AppShieldRoot(
                     },
                     onToggleStrictSettingsLock = {
                         container.preferencesRepository.setStrictSettingsLock(it)
+                    },
+                    onToggleHideFromRecents = { exclude ->
+                        container.preferencesRepository.setHideFromRecents(exclude)
+                        onApplyHideFromRecents(exclude)
                     }
                 )
             }

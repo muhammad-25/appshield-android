@@ -38,6 +38,11 @@ class PreferencesRepository(context: Context) {
     )
     val strictSettingsLock: StateFlow<Boolean> = _strictSettingsLock.asStateFlow()
 
+    private val _hideFromRecents = MutableStateFlow(
+        prefs.getBoolean(KEY_HIDE_FROM_RECENTS, true)
+    )
+    val hideFromRecents: StateFlow<Boolean> = _hideFromRecents.asStateFlow()
+
     private val _relockPolicy = MutableStateFlow(loadRelockPolicy())
     val relockPolicy: StateFlow<RelockPolicy> = _relockPolicy.asStateFlow()
 
@@ -72,6 +77,11 @@ class PreferencesRepository(context: Context) {
         _strictSettingsLock.value = enabled
     }
 
+    fun setHideFromRecents(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_HIDE_FROM_RECENTS, enabled).apply()
+        _hideFromRecents.value = enabled
+    }
+
     fun setRelockPolicy(policy: RelockPolicy) {
         prefs.edit().putString(KEY_RELOCK_POLICY, policy.name).apply()
         _relockPolicy.value = policy
@@ -91,6 +101,7 @@ class PreferencesRepository(context: Context) {
         private const val KEY_BLOCKED_PACKAGES = "blocked_packages"
         private const val KEY_ANTI_UNINSTALL = "anti_uninstall_enabled"
         private const val KEY_STRICT_SETTINGS = "strict_settings_lock"
+        private const val KEY_HIDE_FROM_RECENTS = "hide_from_recents"
         private const val KEY_RELOCK_POLICY = "relock_policy"
     }
 }
