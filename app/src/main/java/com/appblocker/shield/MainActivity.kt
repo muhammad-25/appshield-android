@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -32,7 +31,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,7 +61,6 @@ import com.appblocker.shield.update.UpdateInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 private enum class AppTab(val label: String) {
     HOME("Beranda"),
@@ -99,20 +97,17 @@ class MainActivity : ComponentActivity() {
                     refreshProtectionStatus = {
                         PermissionStatusHelper.getStatus(this@MainActivity)
                     },
-                    buildAccessibilityIntent = {
-                        PermissionStatusHelper.buildAccessibilitySettingsIntent()
+                    buildUsageAccessIntent = {
+                        PermissionStatusHelper.buildUsageAccessSettingsIntent()
                     },
                     buildOverlayIntent = {
                         PermissionStatusHelper.buildOverlayPermissionIntent(this@MainActivity)
                     },
-                    buildDeviceAdminIntent = {
-                        PermissionStatusHelper.buildDeviceAdminIntent(this@MainActivity)
-                    },
                     buildBatteryOptimizationIntent = {
                         PermissionStatusHelper.buildBatteryOptimizationIntent(this@MainActivity)
                     },
-                    buildUsageAccessIntent = {
-                        PermissionStatusHelper.buildUsageAccessSettingsIntent()
+                    buildDeviceAdminIntent = {
+                        PermissionStatusHelper.buildDeviceAdminIntent(this@MainActivity)
                     },
                     onApplyHideFromRecents = { exclude ->
                         applyExcludeFromRecents(exclude)
@@ -145,11 +140,10 @@ private fun AppShieldRoot(
     onLaunchSystemScreen: (Intent) -> Unit,
     consumeSuppressRelock: () -> Boolean,
     refreshProtectionStatus: () -> com.appblocker.shield.service.ProtectionStatus,
-    buildAccessibilityIntent: () -> Intent,
-    buildOverlayIntent: () -> Intent,
-    buildDeviceAdminIntent: () -> Intent,
-    buildBatteryOptimizationIntent: () -> Intent,
     buildUsageAccessIntent: () -> Intent,
+    buildOverlayIntent: () -> Intent,
+    buildBatteryOptimizationIntent: () -> Intent,
+    buildDeviceAdminIntent: () -> Intent,
     onApplyHideFromRecents: (Boolean) -> Unit
 ) {
     var hasPassword by remember { mutableStateOf(container.passwordManager.hasPassword()) }
@@ -160,17 +154,13 @@ private fun AppShieldRoot(
     val updateManager = container.appUpdateManager
     val coroutineScope = rememberCoroutineScope()
     val currentVersion = BuildConfig.VERSION_NAME
+    val context = LocalContext.current
 
     var hasAutoCheckedUpdate by remember { mutableStateOf(false) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
     var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateStatusMessage by remember { mutableStateOf<String?>(null) }
     var showUpdateDialog by remember { mutableStateOf(false) }
-    var isDownloadingUpdate by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableIntStateOf(0) }
-    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
-    var downloadErrorMessage by remember { mutableStateOf<String?>(null) }
-    var needsInstallPermission by remember { mutableStateOf(false) }
 
     fun runUpdateCheck(manual: Boolean) {
         if (isCheckingUpdate) return
@@ -197,45 +187,15 @@ private fun AppShieldRoot(
         }
     }
 
-    fun launchApkInstaller(file: File) {
-        if (updateManager.canInstallPackages()) {
-            needsInstallPermission = false
-            onLaunchSystemScreen(updateManager.buildInstallApkIntent(file))
-        } else {
-            needsInstallPermission = true
-        }
-    }
-
-    fun startUpdateDownload(info: UpdateInfo) {
-        if (isDownloadingUpdate) return
-        isDownloadingUpdate = true
-        downloadProgress = 0
-        downloadErrorMessage = null
-        needsInstallPermission = false
-        downloadedApkFile = null
-
-        coroutineScope.launch {
-            val result = updateManager.downloadApk(info.apkDownloadUrl) { percent ->
-                downloadProgress = percent
-            }
-            isDownloadingUpdate = false
-            result.onSuccess { file ->
-                downloadedApkFile = file
-                launchApkInstaller(file)
-            }.onFailure { err ->
-                downloadErrorMessage = err.message ?: "Gagal mengunduh file pembaruan."
-            }
-        }
-    }
-
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    protectionStatus = refreshProtectionStatus()
-                    if (needsInstallPermission && updateManager.canInstallPackages()) {
-                        needsInstallPermission = false
+                    val refreshed = refreshProtectionStatus()
+                    protectionStatus = refreshed
+                    if (hasPassword && refreshed.usageAccessEnabled && !ProtectionForegroundService.isRunning) {
+                        ProtectionForegroundService.start(context)
                     }
                     consumeSuppressRelock()
                 }
@@ -282,7 +242,6 @@ private fun AppShieldRoot(
     var isLoadingApps by remember { mutableStateOf(true) }
     var hasRequestedNotification by remember { mutableStateOf(false) }
 
-    val context = LocalContext.current
     val oemAutostartInfo = remember(context) { OemAutostartHelper.resolve(context) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -308,7 +267,7 @@ private fun AppShieldRoot(
                     notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
             }
-            if (protectionStatus.accessibilityEnabled || protectionStatus.usageAccessEnabled) {
+            if (protectionStatus.usageAccessEnabled) {
                 ProtectionForegroundService.start(context)
             }
             if (!hasAutoCheckedUpdate) {
@@ -382,20 +341,17 @@ private fun AppShieldRoot(
                     onToggleAntiUninstall = {
                         container.preferencesRepository.setAntiUninstallEnabled(it)
                     },
-                    onEnableAccessibility = {
-                        onLaunchSystemScreen(buildAccessibilityIntent())
+                    onEnableUsageAccess = {
+                        onLaunchSystemScreen(buildUsageAccessIntent())
                     },
                     onEnableOverlay = {
                         onLaunchSystemScreen(buildOverlayIntent())
                     },
-                    onEnableDeviceAdmin = {
-                        onLaunchSystemScreen(buildDeviceAdminIntent())
-                    },
                     onEnableBatteryOptimization = {
                         onLaunchSystemScreen(buildBatteryOptimizationIntent())
                     },
-                    onEnableUsageAccess = {
-                        onLaunchSystemScreen(buildUsageAccessIntent())
+                    onEnableDeviceAdmin = {
+                        onLaunchSystemScreen(buildDeviceAdminIntent())
                     },
                     onOpenOemAutostart = {
                         onLaunchSystemScreen(oemAutostartInfo.intent)
@@ -442,20 +398,11 @@ private fun AppShieldRoot(
         UpdateDialog(
             currentVersion = currentVersion,
             updateInfo = pendingUpdate,
-            isDownloading = isDownloadingUpdate,
-            downloadProgress = downloadProgress,
-            downloadedFile = downloadedApkFile,
-            errorMessage = downloadErrorMessage,
-            needsInstallPermission = needsInstallPermission,
-            onStartDownload = { startUpdateDownload(pendingUpdate) },
-            onInstallNow = { file -> launchApkInstaller(file) },
-            onGrantInstallPermission = {
-                onLaunchSystemScreen(updateManager.buildInstallPermissionIntent())
-            },
-            onDismiss = {
+            onDownloadInBrowser = {
                 showUpdateDialog = false
-                downloadErrorMessage = null
-            }
+                onLaunchSystemScreen(updateManager.buildOpenReleaseIntent(pendingUpdate))
+            },
+            onDismiss = { showUpdateDialog = false }
         )
     }
 }

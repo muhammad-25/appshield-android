@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AppShield</string>
-    <string name="accessibility_service_description">AppShield memantau aplikasi yang sedang dibuka secara real-time untuk mengunci aplikasi terpilih dan melindungi halaman Pengaturan dari penghapusan tanpa password.</string>
     <string name="device_admin_description">Melindungi AppShield agar tidak dapat langsung di-uninstall tanpa menonaktifkan proteksi Device Administrator terlebih dahulu.</string>
     <string name="device_admin_disable_warning">Menonaktifkan Device Administrator akan melemahkan proteksi anti-uninstall AppShield. Pastikan Anda benar-benar pemilik perangkat ini.</string>
 </resources>

@@ -31,9 +31,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * Persistent foreground service keeping AppShield alive 24/7 even when closed or swiped
- * from Recent Apps. Also runs a lightweight UsageStatsManager backup detector so blocking
- * continues working even if an OEM (such as Infinix XOS) pauses AccessibilityService.
+ * Bank-Friendly foreground blocking engine powered by UsageStatsManager.
+ * Does NOT use AccessibilityService or read screen contents, keeping banking apps
+ * like myBCA happy while still enforcing password locks and reinstall protection.
  */
 class ProtectionForegroundService : Service() {
 
@@ -55,7 +55,7 @@ class ProtectionForegroundService : Service() {
         startInForeground()
         registerPackageAddedReceiver()
         registerScreenOffReceiver()
-        startBackupDetectorLoop()
+        startDetectorLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -69,8 +69,7 @@ class ProtectionForegroundService : Service() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
-        val container = AppContainer.get(applicationContext)
-        if (container.passwordManager.hasPassword()) {
+        if (shouldKeepAlive(applicationContext)) {
             scheduleRestart(applicationContext)
             start(applicationContext)
         }
@@ -82,15 +81,19 @@ class ProtectionForegroundService : Service() {
         unregisterScreenOffReceiver()
         isRunning = false
 
-        val shouldRestart = !explicitStopRequested &&
-            AppContainer.get(applicationContext).passwordManager.hasPassword()
-        if (shouldRestart) {
+        if (!explicitStopRequested && shouldKeepAlive(applicationContext)) {
             scheduleRestart(applicationContext)
         }
         super.onDestroy()
     }
 
-    private fun startBackupDetectorLoop() {
+    private fun shouldKeepAlive(context: Context): Boolean {
+        val container = AppContainer.get(context)
+        return container.passwordManager.hasPassword() &&
+            PermissionStatusHelper.hasUsageStatsPermission(context)
+    }
+
+    private fun startDetectorLoop() {
         serviceScope.launch {
             val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
             while (isActive) {
@@ -108,7 +111,7 @@ class ProtectionForegroundService : Service() {
 
         val container = AppContainer.get(this)
         if (!container.passwordManager.hasPassword()) return
-        if (AppBlockerAccessibilityService.isLockScreenVisible) return
+        if (LockScreenActivity.isLockScreenVisible) return
         if (container.overlayLockController.isShowing) return
 
         val pkg = foregroundDetector.getForegroundPackage(this) ?: return
@@ -117,7 +120,7 @@ class ProtectionForegroundService : Service() {
         val prefs = container.preferencesRepository
         val sessionManager = container.unlockSessionManager
         val policy = prefs.relockPolicy.value
-        val isProtectedSystemPkg = pkg in AppBlockerAccessibilityService.PROTECTED_SYSTEM_PACKAGES
+        val isProtectedSystemPkg = pkg in PROTECTED_SYSTEM_PACKAGES
 
         sessionManager.onForegroundAppChanged(
             newPackage = pkg,
@@ -166,8 +169,8 @@ class ProtectionForegroundService : Service() {
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
                         Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                 )
-                putExtra(AppBlockerAccessibilityService.EXTRA_TARGET_PACKAGE, targetPackage)
-                putExtra(AppBlockerAccessibilityService.EXTRA_IS_SETTINGS_GUARD, isSettingsGuard)
+                putExtra(LockScreenActivity.EXTRA_TARGET_PACKAGE, targetPackage)
+                putExtra(LockScreenActivity.EXTRA_IS_SETTINGS_GUARD, isSettingsGuard)
             }
             runCatching { startActivity(intent) }.onFailure { goHome() }
         }
@@ -205,9 +208,9 @@ class ProtectionForegroundService : Service() {
     private fun buildNotification(): Notification {
         val blockedCount = AppContainer.get(this).preferencesRepository.blockedPackages.value.size
         val contentText = if (blockedCount > 0) {
-            "Melindungi $blockedCount aplikasi & proteksi anti-uninstall."
+            "Mode Bank-Friendly aktif · Melindungi $blockedCount aplikasi."
         } else {
-            "Proteksi anti-uninstall berjalan di latar belakang."
+            "Mode Bank-Friendly aktif di latar belakang."
         }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -303,7 +306,7 @@ class ProtectionForegroundService : Service() {
         private const val CHANNEL_ID = "appshield_protection_channel"
         private const val NOTIFICATION_ID = 1001
         private const val RESTART_REQUEST_CODE = 2001
-        private const val POLL_INTERVAL_MS = 500L
+        private const val POLL_INTERVAL_MS = 350L
         private const val LOCK_DEBOUNCE_MS = 400L
         private const val RESTART_DELAY_MS = 1000L
 
@@ -312,6 +315,17 @@ class ProtectionForegroundService : Service() {
             "com.google.android.inputmethod.latin",
             "com.samsung.android.honeyboard",
             "com.touchtype.swiftkey"
+        )
+
+        val PROTECTED_SYSTEM_PACKAGES = setOf(
+            "com.android.settings",
+            "com.google.android.packageinstaller",
+            "com.android.packageinstaller",
+            "com.samsung.android.packageinstaller",
+            "com.miui.securitycenter",
+            "com.coloros.safecenter",
+            "com.oplus.safecenter",
+            "com.vivo.permissionmanager"
         )
 
         @Volatile

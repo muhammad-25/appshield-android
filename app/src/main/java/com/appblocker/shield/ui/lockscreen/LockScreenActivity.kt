@@ -46,7 +46,6 @@ import com.appblocker.shield.data.AppContainer
 import com.appblocker.shield.data.PasswordManager
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.data.VerificationResult
-import com.appblocker.shield.service.AppBlockerAccessibilityService
 import com.appblocker.shield.ui.components.AppIconImage
 import com.appblocker.shield.ui.components.PasswordTextField
 import com.appblocker.shield.ui.theme.AppShieldTheme
@@ -126,20 +125,20 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        AppBlockerAccessibilityService.isLockScreenVisible = true
+        isLockScreenVisible = true
     }
 
     override fun onPause() {
-        AppBlockerAccessibilityService.isLockScreenVisible = false
+        isLockScreenVisible = false
         super.onPause()
     }
 
     private fun updateTargetFromIntent(intent: Intent?) {
         targetPackageState = intent
-            ?.getStringExtra(AppBlockerAccessibilityService.EXTRA_TARGET_PACKAGE)
+            ?.getStringExtra(EXTRA_TARGET_PACKAGE)
             .orEmpty()
         isSettingsGuardState = intent
-            ?.getBooleanExtra(AppBlockerAccessibilityService.EXTRA_IS_SETTINGS_GUARD, false)
+            ?.getBooleanExtra(EXTRA_IS_SETTINGS_GUARD, false)
             ?: false
     }
 
@@ -150,6 +149,14 @@ class LockScreenActivity : ComponentActivity() {
         }
         startActivity(homeIntent)
         finish()
+    }
+
+    companion object {
+        const val EXTRA_TARGET_PACKAGE = "extra_target_package"
+        const val EXTRA_IS_SETTINGS_GUARD = "extra_is_settings_guard"
+
+        @Volatile
+        var isLockScreenVisible: Boolean = false
     }
 }
 

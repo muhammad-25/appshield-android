@@ -204,9 +204,9 @@ fun SettingsScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = if (strictSettingsLock) {
-                                "Seluruh menu Pengaturan HP terkunci password."
+                                "Seluruh menu Pengaturan HP dan dialog Uninstall terkunci password."
                             } else {
-                                "Hanya halaman sensitif (App Info, Device Admin, Aksesibilitas, Uninstall) yang dikunci."
+                                "Mengunci dialog Uninstall / Package Installer dengan password."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -340,13 +340,13 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Catatan Keamanan Android",
+                        text = "Catatan Mode Bank-Friendly",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Kombinasi Device Administrator dan Settings Guard sangat efektif mencegah penghapusan AppShield dari penggunaan sehari-hari. Secara desain OS Android (non-root / non-Device-Owner), jalur darurat seperti Safe Mode, Factory Reset, atau perintah ADB tetap tersedia agar perangkat tidak terkunci permanen bila password lupa.",
+                        text = "AppShield versi Bank-Friendly tidak memakai AccessibilityService (tidak membaca isi layar), tidak memakai izin QUERY_ALL_PACKAGES, dan tidak memakai izin REQUEST_INSTALL_PACKAGES agar lebih aman berdampingan dengan aplikasi perbankan seperti myBCA. Aktifkan Strict Mode bila ingin mengunci seluruh menu Pengaturan HP.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

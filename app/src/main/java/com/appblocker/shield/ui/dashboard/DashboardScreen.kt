@@ -54,11 +54,10 @@ fun DashboardScreen(
     oemAutostartGuidance: String = "",
     onOpenUpdateDialog: () -> Unit = {},
     onToggleAntiUninstall: (Boolean) -> Unit,
-    onEnableAccessibility: () -> Unit,
+    onEnableUsageAccess: () -> Unit,
     onEnableOverlay: () -> Unit,
+    onEnableBatteryOptimization: () -> Unit,
     onEnableDeviceAdmin: () -> Unit,
-    onEnableBatteryOptimization: () -> Unit = {},
-    onEnableUsageAccess: () -> Unit = {},
     onOpenOemAutostart: () -> Unit = {},
     onOpenAppList: () -> Unit
 ) {
@@ -93,7 +92,7 @@ fun DashboardScreen(
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
-                                text = "Perbarui langsung tanpa menghapus data atau password.",
+                                text = "Unduh lewat browser tanpa menghapus data atau password.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                             )
@@ -126,18 +125,18 @@ fun DashboardScreen(
 
         item {
             PermissionCard(
-                title = "Accessibility Service",
-                description = "Mendeteksi aplikasi yang dibuka dan memantau halaman Pengaturan/Uninstall.",
-                granted = protectionStatus.accessibilityEnabled,
+                title = "Akses Penggunaan (Mesin Utama)",
+                description = "Mendeteksi aplikasi yang dibuka (termasuk setelah install ulang) tanpa izin Accessibility.",
+                granted = protectionStatus.usageAccessEnabled,
                 buttonText = "Aktifkan",
-                onAction = onEnableAccessibility
+                onAction = onEnableUsageAccess
             )
         }
 
         item {
             PermissionCard(
                 title = "Tampil di Atas Aplikasi Lain",
-                description = "Membantu layar kunci muncul dengan cepat saat aplikasi target dibuka.",
+                description = "Menampilkan layar password secara instan di atas aplikasi yang diblokir.",
                 granted = protectionStatus.overlayEnabled,
                 buttonText = "Izinkan",
                 onAction = onEnableOverlay
@@ -146,18 +145,8 @@ fun DashboardScreen(
 
         item {
             PermissionCard(
-                title = "Device Administrator",
-                description = "Mencegah AppShield dihapus langsung dari layar utama atau menu aplikasi.",
-                granted = protectionStatus.deviceAdminActive,
-                buttonText = "Aktifkan",
-                onAction = onEnableDeviceAdmin
-            )
-        }
-
-        item {
-            PermissionCard(
                 title = "Abaikan Penghemat Baterai",
-                description = "Menjaga AppShield tetap berjalan di latar belakang meski aplikasi ditutup atau di-swipe dari Recent Apps.",
+                description = "Menjaga AppShield tetap berjalan 24/7 di latar belakang.",
                 granted = protectionStatus.batteryOptimizationIgnored,
                 buttonText = "Atur",
                 onAction = onEnableBatteryOptimization
@@ -166,11 +155,11 @@ fun DashboardScreen(
 
         item {
             PermissionCard(
-                title = "Akses Penggunaan (Dual-Engine)",
-                description = "Tetap mendeteksi & memblokir aplikasi (seperti TikTok) meski sistem HP menidurkan Accessibility di latar belakang.",
-                granted = protectionStatus.usageAccessEnabled,
+                title = "Device Administrator (Anti-Uninstall)",
+                description = "Mencegah AppShield dihapus langsung dari layar utama atau menu aplikasi.",
+                granted = protectionStatus.deviceAdminActive,
                 buttonText = "Aktifkan",
-                onAction = onEnableUsageAccess
+                onAction = onEnableDeviceAdmin
             )
         }
 
@@ -242,7 +231,7 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Kunci halaman Info Aplikasi, Device Admin, Aksesibilitas, dan dialog Uninstall dengan password.",
+                            text = "Kunci dialog Uninstall / Package Installer dengan password utama.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -353,9 +342,9 @@ private fun StatusHeroCard(protectionStatus: ProtectionStatus) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = if (allOk) {
-                        "Semua izin wajib aktif. Aplikasi terpilih dan pengaturan sensitif terlindungi password."
+                        "Semua izin wajib aktif tanpa AccessibilityService (ramah aplikasi bank)."
                     } else {
-                        "Aktifkan ${protectionStatus.totalCount - protectionStatus.grantedCount} izin lagi agar pemblokiran dan anti-uninstall berjalan maksimal."
+                        "Aktifkan ${protectionStatus.totalCount - protectionStatus.grantedCount} izin lagi agar pemblokiran berjalan maksimal."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.White.copy(alpha = 0.92f)
@@ -363,9 +352,9 @@ private fun StatusHeroCard(protectionStatus: ProtectionStatus) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = if (protectionStatus.engineActive) {
-                        "Mesin pemblokir: Aktif di latar belakang"
+                        "Mode Bank-Friendly · Mesin aktif"
                     } else {
-                        "Mesin pemblokir: Belum aktif"
+                        "Mode Bank-Friendly · Belum aktif"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,

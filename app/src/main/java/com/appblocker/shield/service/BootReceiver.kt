@@ -14,8 +14,7 @@ class BootReceiver : BroadcastReceiver() {
             val container = AppContainer.get(context)
             container.unlockSessionManager.lockAll()
             if (container.passwordManager.hasPassword() &&
-                (PermissionStatusHelper.isAccessibilityServiceEnabled(context) ||
-                    PermissionStatusHelper.hasUsageStatsPermission(context))
+                PermissionStatusHelper.hasUsageStatsPermission(context)
             ) {
                 ProtectionForegroundService.start(context)
             }

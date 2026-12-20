@@ -1,133 +1,56 @@
-# AppShield
+# AppShield (Bank-Friendly Edition)
 
-**AppShield** adalah aplikasi Android native (**Kotlin + Jetpack Compose + Material 3**) untuk memblokir aplikasi pilihan agar hanya dapat dibuka dengan **password teks (huruf & angka)**, dilengkapi proteksi **anti-uninstall** berlapis menggunakan **Device Administrator** dan **Settings/Installer Guard**, serta **pembaruan otomatis dari dalam aplikasi (In-App Auto-Updater)** melalui **GitHub Releases**.
+**AppShield** adalah aplikasi Android native (**Kotlin + Jetpack Compose + Material 3**) untuk memblokir aplikasi pilihan agar hanya dapat dibuka dengan **password teks (huruf & angka)**, tetap mengunci aplikasi meski dihapus lalu di-install ulang, dilengkapi proteksi **anti-uninstall**, serta dirancang **ramah aplikasi perbankan** (seperti myBCA).
+
+## Perubahan Utama `v1.4.0` (Bank-Friendly)
+
+Untuk menghindari penolakan keamanan dari aplikasi perbankan (seperti *"Your device is not allowed to access myBCA"*), versi ini **menghapus seluruh izin berisiko tinggi**:
+- **Tanpa `AccessibilityService`** (`BIND_ACCESSIBILITY_SERVICE` / `canRetrieveWindowContent`)
+- **Tanpa `REQUEST_INSTALL_PACKAGES`** (pembaruan dibuka lewat browser)
+- **Tanpa `QUERY_ALL_PACKAGES`** (diganti `<queries>` standar launcher Android)
+
+Pemblokiran aplikasi berjalan menggunakan **`UsageStatsManager`** di dalam **`ProtectionForegroundService`** (`START_STICKY` + *auto-restart* + *exclude from Recent Apps*), sehingga tetap bekerja 24/7 dan tetap mengunci aplikasi yang di-uninstall lalu di-install ulang (berdasarkan `packageName`).
 
 ## Fitur Utama
 
-- **Pemblokiran Aplikasi Real-Time**: Menggunakan `AccessibilityService` (`TYPE_WINDOW_STATE_CHANGED` & `TYPE_WINDOW_CONTENT_CHANGED`) untuk mendeteksi aplikasi yang dibuka dan menampilkan layar kunci penuh (`LockScreenActivity`).
+- **Pemblokiran Real-Time Ramah Bank**: `UsageStatsManager` + `ProtectionForegroundService` memantau aplikasi aktif setiap 350ms dan memunculkan layar kunci overlay instan (`OverlayLockController`).
+- **Tetap Terkunci Setelah Install Ulang**: Daftar blokir disimpan berdasarkan `packageName` dan sesi unlock lama otomatis di-reset saat `ACTION_PACKAGE_ADDED` terdeteksi.
 - **Kunci Password Teks Aman**:
   - Minimal 6 karakter, wajib kombinasi huruf dan angka.
-  - Disimpan dalam bentuk hash **`PBKDF2WithHmacSHA256`** (120.000 iterasi) dengan salt acak 16-byte (tidak pernah menyimpan plain text).
-  - Verifikasi constant-time (`MessageDigest.isEqual`).
-  - Proteksi *brute-force*: jeda waktu (*cooldown*) **30 detik** setelah 5 kali salah memasukkan password berturut-turut.
-- **Proteksi Anti-Uninstall (2 Lapis)**:
-  - **Device Administrator (`BlockerDeviceAdminReceiver`)**: Mencegah tombol uninstall menghapus aplikasi secara langsung.
-  - **Settings & Installer Guard**: Mengunci halaman sensitif seperti *App Info*, *Device Admin*, *Accessibility Settings*, dan dialog *Uninstall / Force Stop* dengan password. Tersedia juga **Strict Mode** untuk mengunci seluruh menu Pengaturan.
-- **In-App Auto-Updater (GitHub Releases)**:
-  - Mengecek pembaruan otomatis saat aplikasi dibuka (setelah verifikasi password) dan tersedia tombol manual **Cek Update** di menu **Pengaturan**.
-  - Mengunduh APK terbaru dengan indikator progres lalu membuka installer Android untuk menimpa versi lama **tanpa menghapus data maupun password**.
-  - Ditandatangani dengan **Release Keystore permanen** sehingga semua update di masa depan selalu kompatibel.
-- **Aturan Kunci Ulang (*Relock Policy*)**:
-  - *Saat layar mati* (`ON_SCREEN_OFF`)
-  - *Langsung saat keluar aplikasi* (`IMMEDIATE`)
-  - *Setelah 5 menit* (`AFTER_5_MINUTES`)
-- **Gerbang Autentikasi Internal**: Pengaturan dan daftar blokir di dalam AppShield juga dikunci dengan password utama.
+  - Disimpan sebagai hash **`PBKDF2WithHmacSHA256`** (120.000 iterasi) + salt acak 16-byte.
+  - Proteksi *brute-force*: jeda waktu (*cooldown*) **30 detik** setelah 5 kali salah.
+- **Proteksi Anti-Uninstall**: `DeviceAdminReceiver` + opsi kunci `Package Installer` / `Settings` (*Strict Mode*).
+- **Tahan Latar Belakang (Infinix XOS & OEM Agresif)**:
+  - Sembunyikan dari *Recent Apps* (`setExcludeFromRecents`, aktif secara default).
+  - *Auto-restart* via `AlarmManager` saat tugas utama ditutup (`onTaskRemoved`).
+  - Tombol pintas **Autostart** otomatis mengenali **Infinix / Phone Master**, Xiaomi, OPPO/Realme, dan Vivo.
+- **Cek Update via GitHub Releases**: Mengecek versi terbaru otomatis dan membuka tautan unduhan APK di browser (tanpa izin `REQUEST_INSTALL_PACKAGES`).
 
-## Tech Stack
+## Pengaturan Izin di HP Android
 
-- **Bahasa**: Kotlin (`2.2.10`)
-- **UI**: Jetpack Compose + Material 3 (Compose BOM `2026.02.01`)
-- **Build System**: Gradle `9.3.1` + Android Gradle Plugin `9.1.0`
-- **CI/CD**: GitHub Actions (`.github/workflows/release.yml`)
-- **SDK**: `minSdk 26` (Android 8.0+), `targetSdk 35`, `compileSdk 36`
-- **Testing**: JUnit `4.13.2`
+1. Buat password teks utama saat pertama kali membuka AppShield.
+2. Di tab **Beranda**, aktifkan 4 izin wajib:
+   - **Akses Penggunaan (Mesin Utama)**
+   - **Tampil di Atas Aplikasi Lain**
+   - **Abaikan Penghemat Baterai**
+   - **Device Administrator (Anti-Uninstall)**
+3. Khusus **Infinix / XOS**, ketuk tombol **Buka** pada kartu **Autostart** → aktifkan **AppShield** di *Phone Master → Kotak Alat → Manajemen Mulai Otomatis*.
+4. Di tab **Aplikasi**, aktifkan switch pada aplikasi yang ingin diblokir.
 
-## Cara Merilis Update Baru (Otomatis)
-
-Setiap kali ada perubahan kode dan Anda ingin aplikasi di HP menampilkan tombol **Perbarui**:
-
-1. Naikkan `versionCode` dan `versionName` di `app/build.gradle.kts` (mis. `versionCode = 3`, `versionName = "1.2.0"`).
-2. Commit & push ke branch `main`:
-   ```bash
-   git add .
-   git commit -m "Release v1.2.0"
-   git push origin main
-   ```
-3. Buat dan push tag versi:
-   ```bash
-   git tag v1.2.0
-   git push origin v1.2.0
-   ```
-
-GitHub Actions akan otomatis menjalankan unit test, membangun APK release bertanda tangan permanen, dan mempublikasikannya ke **GitHub Releases**. Setelah itu, aplikasi AppShield di HP otomatis mendeteksi versi baru saat dibuka.
-
-> **Penting:** File `appshield-release.jks` dan `keystore.properties` sengaja dikecualikan dari git (`.gitignore`) demi keamanan. Simpan cadangan file keystore tersebut di tempat aman — jangan sampai hilang karena diperlukan agar update berikutnya tetap dapat menimpa aplikasi lama.
-
-## Cara Build & Menjalankan Unit Test Secara Lokal
+## Cara Build & Merilis Update Baru
 
 ```bash
 # Menjalankan unit test
 ./gradlew testDebugUnitTest
 
-# Membangun APK debug
-./gradlew assembleDebug
-
-# Membangun APK release (menggunakan keystore.properties lokal)
-./gradlew assembleRelease
+# Membangun APK debug / release bertanda tangan permanen
+./gradlew assembleDebug assembleRelease
 ```
 
-Di Windows PowerShell:
-
-```powershell
-.\gradlew.bat testDebugUnitTest assembleDebug assembleRelease
-```
-
-## Pengaturan Izin di Perangkat Android
-
-Setelah memasang APK:
-1. Buat password teks utama saat aplikasi pertama kali dibuka.
-2. Di tab **Beranda**, aktifkan 3 izin wajib:
-   - **Accessibility Service** — mendeteksi aplikasi target dan halaman sensitif Pengaturan.
-   - **Tampil di Atas Aplikasi Lain (Overlay)** — memastikan layar kunci muncul dengan cepat.
-   - **Device Administrator** — mencegah penghapusan langsung aplikasi.
-3. Buka tab **Aplikasi**, lalu aktifkan toggle pada aplikasi yang ingin dikunci.
-4. Saat melakukan **update pertama kali dari dalam aplikasi**, Android akan meminta izin **"Pasang aplikasi tidak dikenal"** khusus untuk AppShield.
-
-## Catatan Keamanan Android
-
-Kombinasi **Device Administrator** dan **Settings Guard** efektif mencegah penghapusan AppShield dari penggunaan sehari-hari. Secara desain OS Android (non-root / non-Device-Owner), jalur darurat sistem seperti *Safe Mode*, *Factory Reset*, atau perintah `adb` tetap tersedia agar perangkat tidak terkunci permanen bila pengguna lupa password.
-
-## Struktur Proyek
-
-```text
-.github/workflows/release.yml
-app/src/
-├── main/
-│   ├── AndroidManifest.xml
-│   ├── res/
-│   │   ├── drawable/
-│   │   ├── mipmap-anydpi-v26/
-│   │   ├── values/
-│   │   └── xml/ (accessibility_service_config, device_admin_policies, file_paths)
-│   └── java/com/appblocker/shield/
-│       ├── MainActivity.kt
-│       ├── data/
-│       │   ├── AppContainer.kt
-│       │   ├── InstalledAppsRepository.kt
-│       │   ├── PasswordManager.kt
-│       │   ├── PreferencesRepository.kt
-│       │   └── UnlockSessionManager.kt
-│       ├── service/
-│       │   ├── AppBlockerAccessibilityService.kt
-│       │   ├── BlockerDeviceAdminReceiver.kt
-│       │   ├── BootReceiver.kt
-│       │   ├── PermissionStatusHelper.kt
-│       │   └── ScreenOffReceiver.kt
-│       ├── update/
-│       │   ├── AppUpdateManager.kt
-│       │   ├── AppVersionComparator.kt
-│       │   └── GitHubReleaseParser.kt
-│       └── ui/
-│           ├── applist/AppListScreen.kt
-│           ├── auth/AppAuthScreen.kt
-│           ├── components/ (DrawableImage, PasswordTextField, UpdateDialog)
-│           ├── dashboard/DashboardScreen.kt
-│           ├── lockscreen/LockScreenActivity.kt
-│           ├── settings/SettingsScreen.kt
-│           ├── setup/SetupPasswordScreen.kt
-│           └── theme/Theme.kt
-└── test/java/com/appblocker/shield/
-    ├── AppUpdateManagerTest.kt
-    ├── PasswordManagerTest.kt
-    └── UnlockSessionManagerTest.kt
-```
+Untuk merilis versi baru via GitHub Actions:
+1. Naikkan `versionCode` dan `versionName` di `app/build.gradle.kts`.
+2. Commit & push ke `main`, lalu buat dan push tag:
+   ```bash
+   git tag v1.5.0
+   git push origin v1.5.0
+   ```
