@@ -21,7 +21,8 @@ class ForegroundAppDetector {
                 ?: return lastForegroundPackage
 
         val endTime = System.currentTimeMillis()
-        val startTime = endTime - QUERY_WINDOW_MS
+        val windowMs = if (lastForegroundPackage == null) COLD_START_WINDOW_MS else QUERY_WINDOW_MS
+        val startTime = endTime - windowMs
         val events = runCatching {
             usageStatsManager.queryEvents(startTime, endTime)
         }.getOrNull() ?: return lastForegroundPackage
@@ -45,6 +46,7 @@ class ForegroundAppDetector {
 
     companion object {
         private const val QUERY_WINDOW_MS = 10_000L
+        private const val COLD_START_WINDOW_MS = 15 * 60 * 1000L
 
         const val EVENT_MOVE_TO_FOREGROUND_LEGACY = 1 // UsageEvents.Event.MOVE_TO_FOREGROUND
         const val EVENT_ACTIVITY_RESUMED = 1 // UsageEvents.Event.ACTIVITY_RESUMED (same int value 1)

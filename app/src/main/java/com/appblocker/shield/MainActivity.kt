@@ -334,6 +334,7 @@ private fun AppShieldRoot(
                     protectionStatus = protectionStatus,
                     blockedCount = blockedPackages.size,
                     antiUninstallEnabled = antiUninstallEnabled,
+                    relockPolicy = relockPolicy,
                     availableUpdate = availableUpdate,
                     oemBrandLabel = oemAutostartInfo.deviceBrandLabel,
                     oemAutostartGuidance = oemAutostartInfo.guidanceText,

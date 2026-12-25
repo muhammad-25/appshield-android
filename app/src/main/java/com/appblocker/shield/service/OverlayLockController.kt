@@ -29,6 +29,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.appblocker.shield.R
 import com.appblocker.shield.data.AppContainer
+import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.data.VerificationResult
 
@@ -87,7 +88,14 @@ class OverlayLockController(private val context: Context) {
         val subtitle = if (isSettingsGuard) {
             "Halaman Pengaturan atau Uninstall dilindungi oleh AppShield."
         } else {
-            "Aplikasi ini diblokir. Masukkan password teks untuk membukanya."
+            when (container.preferencesRepository.relockPolicy.value) {
+                RelockPolicy.AFTER_10_MINUTES ->
+                    "Aplikasi ini diblokir. Masukkan password teks untuk akses selama 10 menit."
+                RelockPolicy.AFTER_5_MINUTES ->
+                    "Aplikasi ini diblokir. Masukkan password teks untuk akses selama 5 menit."
+                else ->
+                    "Aplikasi ini diblokir. Masukkan password teks untuk membukanya."
+            }
         }
         val iconDrawable = if (isSettingsGuard) {
             null

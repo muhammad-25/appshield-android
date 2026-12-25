@@ -2,6 +2,7 @@ package com.appblocker.shield
 
 import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.data.UnlockSessionManager
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -51,6 +52,31 @@ class UnlockSessionManagerTest {
 
         now += 2_000L
         assertFalse(session.isUnlocked(pkg, RelockPolicy.AFTER_5_MINUTES))
+    }
+
+    @Test
+    fun afterTenMinutes_expiresAtTenMinutesAndCanRelockAgain() {
+        var now = 500_000L
+        val session = UnlockSessionManager(clock = { now })
+        val pkg = "com.ss.android.ugc.trill"
+
+        session.markUnlocked(pkg)
+
+        now += UnlockSessionManager.TEN_MINUTES_MS - 1_000L
+        assertTrue(session.isUnlocked(pkg, RelockPolicy.AFTER_10_MINUTES))
+        assertEquals(1_000L, session.getRemainingUnlockMillis(pkg, RelockPolicy.AFTER_10_MINUTES))
+
+        now += 1_000L
+        assertFalse(session.isUnlocked(pkg, RelockPolicy.AFTER_10_MINUTES))
+        assertEquals(0L, session.getRemainingUnlockMillis(pkg, RelockPolicy.AFTER_10_MINUTES))
+
+        // Re-entering password grants another full 10-minute session
+        session.markUnlocked(pkg)
+        assertTrue(session.isUnlocked(pkg, RelockPolicy.AFTER_10_MINUTES))
+        assertEquals(
+            UnlockSessionManager.TEN_MINUTES_MS,
+            session.getRemainingUnlockMillis(pkg, RelockPolicy.AFTER_10_MINUTES)
+        )
     }
 
     @Test

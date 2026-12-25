@@ -37,6 +37,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.appblocker.shield.R
+import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.service.ProtectionStatus
 import com.appblocker.shield.ui.theme.AmberContainerLight
 import com.appblocker.shield.ui.theme.AmberWarning
@@ -49,6 +50,7 @@ fun DashboardScreen(
     protectionStatus: ProtectionStatus,
     blockedCount: Int,
     antiUninstallEnabled: Boolean,
+    relockPolicy: RelockPolicy = RelockPolicy.AFTER_10_MINUTES,
     availableUpdate: UpdateInfo? = null,
     oemBrandLabel: String = "Sistem Android",
     oemAutostartGuidance: String = "",
@@ -280,7 +282,7 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Pilih aplikasi yang wajib memakai password.",
+                            text = "Batas akses: ${relockPolicy.label}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
