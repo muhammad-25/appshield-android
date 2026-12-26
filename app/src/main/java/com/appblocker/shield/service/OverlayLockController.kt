@@ -9,11 +9,15 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
+import android.text.InputFilter
 import android.text.InputType
 import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
+import android.view.ActionMode
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -29,6 +33,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.appblocker.shield.R
 import com.appblocker.shield.data.AppContainer
+import com.appblocker.shield.data.ManualTypingGuard
 import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.data.VerificationResult
@@ -218,16 +223,49 @@ class OverlayLockController(private val context: Context) {
             setPadding(dp(14), dp(4), dp(6), dp(4))
         }
 
-        val passwordInput = EditText(appContext).apply {
+        lateinit var showPasteBlocked: () -> Unit
+        lateinit var clearPasteBlockedIfShown: () -> Unit
+
+        val noOpActionModeCallback = object : ActionMode.Callback {
+            override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
+            override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean = false
+            override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+            override fun onDestroyActionMode(mode: ActionMode?) {}
+        }
+
+        val passwordInput = NoPasteEditText(appContext) { showPasteBlocked() }.apply {
             hint = "Password Teks"
             setHintTextColor(COLOR_TEXT_SECONDARY)
             setTextColor(COLOR_TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            inputType = InputType.TYPE_CLASS_TEXT or
+                InputType.TYPE_TEXT_VARIATION_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             transformationMethod = PasswordTransformationMethod.getInstance()
             isSingleLine = true
+            isLongClickable = false
+            setTextIsSelectable(false)
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            privateImeOptions = "nm"
+            customSelectionActionModeCallback = noOpActionModeCallback
+            customInsertionActionModeCallback = noOpActionModeCallback
             imeOptions = EditorInfo.IME_ACTION_DONE
             background = null
+            filters = arrayOf(
+                InputFilter { source, start, end, dest, dstart, dend ->
+                    val oldText = dest.toString()
+                    val inserted = source.subSequence(start, end)
+                    val candidateNewText =
+                        oldText.substring(0, dstart) + inserted + oldText.substring(dend)
+                    if (ManualTypingGuard.isAllowedManualEdit(oldText, candidateNewText)) {
+                        clearPasteBlockedIfShown()
+                        null
+                    } else {
+                        showPasteBlocked()
+                        dest.subSequence(dstart, dend)
+                    }
+                }
+            )
         }
 
         var passwordVisible = false
@@ -276,6 +314,15 @@ class OverlayLockController(private val context: Context) {
             setTextColor(COLOR_ERROR)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             visibility = View.GONE
+        }
+        showPasteBlocked = {
+            errorView.text = ManualTypingGuard.PASTE_BLOCKED_MESSAGE
+            errorView.visibility = View.VISIBLE
+        }
+        clearPasteBlockedIfShown = {
+            if (errorView.text?.toString() == ManualTypingGuard.PASTE_BLOCKED_MESSAGE) {
+                errorView.visibility = View.GONE
+            }
         }
         card.addView(
             errorView,
@@ -478,6 +525,24 @@ class OverlayLockController(private val context: Context) {
             value.toFloat(),
             appContext.resources.displayMetrics
         ).toInt()
+    }
+
+    private class NoPasteEditText(
+        context: Context,
+        private val onPasteBlocked: () -> Unit
+    ) : EditText(context) {
+        override fun onTextContextMenuItem(id: Int): Boolean {
+            return when (id) {
+                android.R.id.paste, android.R.id.pasteAsPlainText -> {
+                    onPasteBlocked()
+                    false
+                }
+                android.R.id.copy, android.R.id.cut -> false
+                else -> super.onTextContextMenuItem(id)
+            }
+        }
+
+        override fun isSuggestionsEnabled(): Boolean = false
     }
 
     private class BackInterceptFrameLayout(
