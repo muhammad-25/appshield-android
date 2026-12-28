@@ -44,18 +44,22 @@ import androidx.compose.ui.unit.dp
 import com.appblocker.shield.R
 import com.appblocker.shield.data.AppContainer
 import com.appblocker.shield.data.PasswordManager
+import com.appblocker.shield.data.PasswordTier
 import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.data.VerificationResult
 import com.appblocker.shield.ui.components.AppIconImage
 import com.appblocker.shield.ui.components.PasswordTextField
 import com.appblocker.shield.ui.theme.AppShieldTheme
+import com.appblocker.shield.ui.theme.EmeraldContainerLight
 import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.Color
 
 class LockScreenActivity : ComponentActivity() {
 
     private var targetPackageState by mutableStateOf("")
     private var isSettingsGuardState by mutableStateOf(false)
+    private var passwordTierState by mutableStateOf(PasswordTier.HARD)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -77,6 +81,14 @@ class LockScreenActivity : ComponentActivity() {
             AppShieldTheme {
                 val targetPackage = targetPackageState
                 val isSettingsGuard = isSettingsGuardState
+                val requestedTier = passwordTierState
+                val effectiveTier = if (isSettingsGuard) {
+                    PasswordTier.HARD
+                } else if (requestedTier == PasswordTier.EASY && !container.passwordManager.hasEasyPassword()) {
+                    PasswordTier.HARD
+                } else {
+                    requestedTier
+                }
                 val appName = remember(targetPackage, isSettingsGuard) {
                     if (isSettingsGuard) {
                         "Proteksi Anti-Uninstall"
@@ -95,17 +107,18 @@ class LockScreenActivity : ComponentActivity() {
                 LockScreenContent(
                     passwordManager = container.passwordManager,
                     targetPackage = targetPackage,
+                    passwordTier = effectiveTier,
                     title = appName,
                     subtitle = if (isSettingsGuard) {
-                        "Halaman Pengaturan atau Uninstall dilindungi oleh AppShield."
+                        "Halaman Pengaturan atau Uninstall dilindungi oleh ${effectiveTier.label}."
                     } else {
                         when (container.preferencesRepository.relockPolicy.value) {
                             RelockPolicy.AFTER_10_MINUTES ->
-                                "Aplikasi ini diblokir. Masukkan password teks untuk akses selama 10 menit."
+                                "Masukkan ${effectiveTier.label} untuk akses selama 10 menit."
                             RelockPolicy.AFTER_5_MINUTES ->
-                                "Aplikasi ini diblokir. Masukkan password teks untuk akses selama 5 menit."
+                                "Masukkan ${effectiveTier.label} untuk akses selama 5 menit."
                             else ->
-                                "Aplikasi ini diblokir. Masukkan password teks untuk membukanya."
+                                "Masukkan ${effectiveTier.label} untuk membuka aplikasi ini."
                         }
                     },
                     isSettingsGuard = isSettingsGuard,
@@ -148,6 +161,9 @@ class LockScreenActivity : ComponentActivity() {
         isSettingsGuardState = intent
             ?.getBooleanExtra(EXTRA_IS_SETTINGS_GUARD, false)
             ?: false
+        val tierRaw = intent?.getStringExtra(EXTRA_PASSWORD_TIER)
+        passwordTierState = PasswordTier.entries.firstOrNull { it.name == tierRaw }
+            ?: PasswordTier.HARD
     }
 
     private fun goHomeAndFinish() {
@@ -162,6 +178,7 @@ class LockScreenActivity : ComponentActivity() {
     companion object {
         const val EXTRA_TARGET_PACKAGE = "extra_target_package"
         const val EXTRA_IS_SETTINGS_GUARD = "extra_is_settings_guard"
+        const val EXTRA_PASSWORD_TIER = "extra_password_tier"
 
         @Volatile
         var isLockScreenVisible: Boolean = false
@@ -172,6 +189,7 @@ class LockScreenActivity : ComponentActivity() {
 private fun LockScreenContent(
     passwordManager: PasswordManager,
     targetPackage: String,
+    passwordTier: PasswordTier,
     title: String,
     subtitle: String,
     isSettingsGuard: Boolean,
@@ -179,8 +197,8 @@ private fun LockScreenContent(
     onUnlocked: () -> Unit,
     onGoHome: () -> Unit
 ) {
-    var password by remember(targetPackage, isSettingsGuard) { mutableStateOf("") }
-    var errorMessage by remember(targetPackage, isSettingsGuard) { mutableStateOf<String?>(null) }
+    var password by remember(targetPackage, isSettingsGuard, passwordTier) { mutableStateOf("") }
+    var errorMessage by remember(targetPackage, isSettingsGuard, passwordTier) { mutableStateOf<String?>(null) }
     var lockoutSeconds by remember {
         mutableIntStateOf(passwordManager.getRemainingLockoutSeconds())
     }
@@ -202,7 +220,7 @@ private fun LockScreenContent(
             errorMessage = "Masukkan password terlebih dahulu."
             return
         }
-        when (val result = passwordManager.verifyPassword(password)) {
+        when (val result = passwordManager.verifyPassword(password, passwordTier)) {
             VerificationResult.Success -> {
                 password = ""
                 errorMessage = null
@@ -264,6 +282,25 @@ private fun LockScreenContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
+        val isEasy = passwordTier == PasswordTier.EASY
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(
+                    if (isEasy) EmeraldContainerLight else MaterialTheme.colorScheme.primaryContainer
+                )
+                .padding(horizontal = 12.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = passwordTier.label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (isEasy) Color(0xFF14532D) else MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
         Text(
             text = subtitle,
             style = MaterialTheme.typography.bodyMedium,
@@ -285,7 +322,7 @@ private fun LockScreenContent(
                         password = it
                         if (errorMessage != null) errorMessage = null
                     },
-                    label = "Password Teks",
+                    label = passwordTier.label,
                     enabled = lockoutSeconds == 0,
                     isError = errorMessage != null || lockoutSeconds > 0,
                     supportingText = if (lockoutSeconds > 0) {

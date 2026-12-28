@@ -34,6 +34,7 @@ import androidx.core.content.ContextCompat
 import com.appblocker.shield.R
 import com.appblocker.shield.data.AppContainer
 import com.appblocker.shield.data.ManualTypingGuard
+import com.appblocker.shield.data.PasswordTier
 import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.data.VerificationResult
@@ -59,6 +60,7 @@ class OverlayLockController(private val context: Context) {
     fun show(
         targetPackage: String,
         isSettingsGuard: Boolean,
+        passwordTier: PasswordTier = PasswordTier.HARD,
         onGoHome: () -> Unit
     ): Boolean {
         if (isShowing) return true
@@ -66,16 +68,17 @@ class OverlayLockController(private val context: Context) {
 
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mainHandler.post {
-                showOnMainThread(targetPackage, isSettingsGuard, onGoHome)
+                showOnMainThread(targetPackage, isSettingsGuard, passwordTier, onGoHome)
             }
             return true
         }
-        return showOnMainThread(targetPackage, isSettingsGuard, onGoHome)
+        return showOnMainThread(targetPackage, isSettingsGuard, passwordTier, onGoHome)
     }
 
     private fun showOnMainThread(
         targetPackage: String,
         isSettingsGuard: Boolean,
+        passwordTier: PasswordTier,
         onGoHome: () -> Unit
     ): Boolean {
         if (isShowing) return true
@@ -85,21 +88,29 @@ class OverlayLockController(private val context: Context) {
         val passwordManager = container.passwordManager
         val sessionManager = container.unlockSessionManager
 
+        val effectiveTier = if (isSettingsGuard) {
+            PasswordTier.HARD
+        } else if (passwordTier == PasswordTier.EASY && !passwordManager.hasEasyPassword()) {
+            PasswordTier.HARD
+        } else {
+            passwordTier
+        }
+
         val title = if (isSettingsGuard) {
             "Proteksi Anti-Uninstall"
         } else {
             container.installedAppsRepository.getAppName(targetPackage)
         }
         val subtitle = if (isSettingsGuard) {
-            "Halaman Pengaturan atau Uninstall dilindungi oleh AppShield."
+            "Halaman Pengaturan atau Uninstall dilindungi oleh ${effectiveTier.label}."
         } else {
             when (container.preferencesRepository.relockPolicy.value) {
                 RelockPolicy.AFTER_10_MINUTES ->
-                    "Aplikasi ini diblokir. Masukkan password teks untuk akses selama 10 menit."
+                    "Masukkan ${effectiveTier.label} untuk akses selama 10 menit."
                 RelockPolicy.AFTER_5_MINUTES ->
-                    "Aplikasi ini diblokir. Masukkan password teks untuk akses selama 5 menit."
+                    "Masukkan ${effectiveTier.label} untuk akses selama 5 menit."
                 else ->
-                    "Aplikasi ini diblokir. Masukkan password teks untuk membukanya."
+                    "Masukkan ${effectiveTier.label} untuk membuka aplikasi ini."
             }
         }
         val iconDrawable = if (isSettingsGuard) {
@@ -181,6 +192,31 @@ class OverlayLockController(private val context: Context) {
             }
         )
 
+        // Tier badge pill
+        val badgeView = TextView(appContext).apply {
+            text = effectiveTier.label
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            typeface = Typeface.DEFAULT_BOLD
+            val isEasy = effectiveTier == PasswordTier.EASY
+            setTextColor(if (isEasy) COLOR_EASY_TEXT else COLOR_PRIMARY_DARK)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999).toFloat()
+                setColor(if (isEasy) COLOR_EASY_CONTAINER else COLOR_PRIMARY_CONTAINER)
+            }
+        }
+        content.addView(
+            badgeView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(8)
+            }
+        )
+
         // Subtitle
         val subtitleView = TextView(appContext).apply {
             text = subtitle
@@ -234,7 +270,7 @@ class OverlayLockController(private val context: Context) {
         }
 
         val passwordInput = NoPasteEditText(appContext) { showPasteBlocked() }.apply {
-            hint = "Password Teks"
+            hint = effectiveTier.label
             setHintTextColor(COLOR_TEXT_SECONDARY)
             setTextColor(COLOR_TEXT_PRIMARY)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
@@ -432,7 +468,7 @@ class OverlayLockController(private val context: Context) {
                 errorView.visibility = View.VISIBLE
                 return
             }
-            when (val result = passwordManager.verifyPassword(entered)) {
+            when (val result = passwordManager.verifyPassword(entered, effectiveTier)) {
                 VerificationResult.Success -> {
                     hideKeyboard(passwordInput)
                     val unlockKey = if (isSettingsGuard) {
@@ -561,7 +597,10 @@ class OverlayLockController(private val context: Context) {
     companion object {
         private val COLOR_BACKGROUND = Color.parseColor("#F6F7FB")
         private val COLOR_PRIMARY = Color.parseColor("#3949AB")
+        private val COLOR_PRIMARY_DARK = Color.parseColor("#283593")
         private val COLOR_PRIMARY_CONTAINER = Color.parseColor("#E8EAF6")
+        private val COLOR_EASY_CONTAINER = Color.parseColor("#DCFCE7")
+        private val COLOR_EASY_TEXT = Color.parseColor("#14532D")
         private val COLOR_TEXT_PRIMARY = Color.parseColor("#111827")
         private val COLOR_TEXT_SECONDARY = Color.parseColor("#4B5563")
         private val COLOR_BORDER = Color.parseColor("#CBD5E1")

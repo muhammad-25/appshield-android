@@ -9,9 +9,20 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 import kotlin.math.ceil
 
+enum class PasswordTier(val label: String) {
+    EASY("Password Mudah"),
+    HARD("Password Sulit")
+}
+
 interface PasswordStorage {
     var passwordHash: String?
     var passwordSalt: String?
+    var easyPasswordHash: String?
+        get() = null
+        set(_) {}
+    var easyPasswordSalt: String?
+        get() = null
+        set(_) {}
     var failedAttempts: Int
     var lockoutUntilMillis: Long
 }
@@ -32,6 +43,18 @@ class SharedPreferencesPasswordStorage(context: Context) : PasswordStorage {
             prefs.edit().putString(KEY_PASSWORD_SALT, value).apply()
         }
 
+    override var easyPasswordHash: String?
+        get() = prefs.getString(KEY_EASY_PASSWORD_HASH, null)
+        set(value) {
+            prefs.edit().putString(KEY_EASY_PASSWORD_HASH, value).apply()
+        }
+
+    override var easyPasswordSalt: String?
+        get() = prefs.getString(KEY_EASY_PASSWORD_SALT, null)
+        set(value) {
+            prefs.edit().putString(KEY_EASY_PASSWORD_SALT, value).apply()
+        }
+
     override var failedAttempts: Int
         get() = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
         set(value) {
@@ -48,6 +71,8 @@ class SharedPreferencesPasswordStorage(context: Context) : PasswordStorage {
         private const val PREFS_NAME = "appshield_security"
         private const val KEY_PASSWORD_HASH = "password_hash"
         private const val KEY_PASSWORD_SALT = "password_salt"
+        private const val KEY_EASY_PASSWORD_HASH = "easy_password_hash"
+        private const val KEY_EASY_PASSWORD_SALT = "easy_password_salt"
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL = "lockout_until_millis"
     }
@@ -76,8 +101,14 @@ class PasswordManager(
 ) {
     private val secureRandom = SecureRandom()
 
-    fun hasPassword(): Boolean {
+    fun hasPassword(): Boolean = hasHardPassword()
+
+    fun hasHardPassword(): Boolean {
         return !storage.passwordHash.isNullOrEmpty() && !storage.passwordSalt.isNullOrEmpty()
+    }
+
+    fun hasEasyPassword(): Boolean {
+        return !storage.easyPasswordHash.isNullOrEmpty() && !storage.easyPasswordSalt.isNullOrEmpty()
     }
 
     fun validatePasswordFormat(password: String): PasswordValidationResult {
@@ -104,7 +135,7 @@ class PasswordManager(
         if (validation is PasswordValidationResult.Invalid) {
             return validation
         }
-        saveHashedPassword(password)
+        saveHashedPassword(password, PasswordTier.HARD)
         resetFailures()
         return PasswordValidationResult.Valid
     }
@@ -121,14 +152,26 @@ class PasswordManager(
         return ceil(remainingMs / 1000.0).toInt().coerceAtLeast(1)
     }
 
-    fun verifyPassword(password: String): VerificationResult {
+    fun verifyPassword(
+        password: String,
+        tier: PasswordTier = PasswordTier.HARD
+    ): VerificationResult {
         val lockoutSeconds = getRemainingLockoutSeconds()
         if (lockoutSeconds > 0) {
             return VerificationResult.LockedOut(lockoutSeconds)
         }
 
-        val savedHash = storage.passwordHash
-        val savedSalt = storage.passwordSalt
+        val (savedHash, savedSalt) = when (tier) {
+            PasswordTier.HARD -> storage.passwordHash to storage.passwordSalt
+            PasswordTier.EASY -> {
+                if (hasEasyPassword()) {
+                    storage.easyPasswordHash to storage.easyPasswordSalt
+                } else {
+                    storage.passwordHash to storage.passwordSalt
+                }
+            }
+        }
+
         if (savedHash.isNullOrEmpty() || savedSalt.isNullOrEmpty()) {
             return VerificationResult.WrongPassword(MAX_FAILED_ATTEMPTS)
         }
@@ -159,14 +202,14 @@ class PasswordManager(
         currentPassword: String,
         newPassword: String
     ): ChangePasswordResult {
-        val verification = verifyPassword(currentPassword)
+        val verification = verifyPassword(currentPassword, PasswordTier.HARD)
         when (verification) {
             is VerificationResult.LockedOut -> {
                 return ChangePasswordResult.LockedOut(verification.remainingSeconds)
             }
             is VerificationResult.WrongPassword -> {
                 return ChangePasswordResult.Error(
-                    "Password lama salah. Sisa percobaan: ${verification.attemptsRemaining}."
+                    "Password Sulit lama salah. Sisa percobaan: ${verification.attemptsRemaining}."
                 )
             }
             VerificationResult.Success -> Unit
@@ -177,17 +220,54 @@ class PasswordManager(
             return ChangePasswordResult.Error(validation.message)
         }
 
-        saveHashedPassword(newPassword)
+        saveHashedPassword(newPassword, PasswordTier.HARD)
         resetFailures()
         return ChangePasswordResult.Success
     }
 
-    private fun saveHashedPassword(password: String) {
+    fun setOrChangeEasyPassword(
+        hardPassword: String,
+        newEasyPassword: String
+    ): ChangePasswordResult {
+        val verification = verifyPassword(hardPassword, PasswordTier.HARD)
+        when (verification) {
+            is VerificationResult.LockedOut -> {
+                return ChangePasswordResult.LockedOut(verification.remainingSeconds)
+            }
+            is VerificationResult.WrongPassword -> {
+                return ChangePasswordResult.Error(
+                    "Password Sulit salah. Sisa percobaan: ${verification.attemptsRemaining}."
+                )
+            }
+            VerificationResult.Success -> Unit
+        }
+
+        val validation = validatePasswordFormat(newEasyPassword)
+        if (validation is PasswordValidationResult.Invalid) {
+            return ChangePasswordResult.Error(validation.message)
+        }
+
+        saveHashedPassword(newEasyPassword, PasswordTier.EASY)
+        resetFailures()
+        return ChangePasswordResult.Success
+    }
+
+    private fun saveHashedPassword(password: String, tier: PasswordTier) {
         val salt = ByteArray(SALT_LENGTH_BYTES)
         secureRandom.nextBytes(salt)
         val hash = hashPassword(password, salt)
-        storage.passwordSalt = Base64.getEncoder().encodeToString(salt)
-        storage.passwordHash = Base64.getEncoder().encodeToString(hash)
+        val saltB64 = Base64.getEncoder().encodeToString(salt)
+        val hashB64 = Base64.getEncoder().encodeToString(hash)
+        when (tier) {
+            PasswordTier.HARD -> {
+                storage.passwordSalt = saltB64
+                storage.passwordHash = hashB64
+            }
+            PasswordTier.EASY -> {
+                storage.easyPasswordSalt = saltB64
+                storage.easyPasswordHash = hashB64
+            }
+        }
     }
 
     private fun resetFailures() {

@@ -44,6 +44,8 @@ import com.appblocker.shield.data.ChangePasswordResult
 import com.appblocker.shield.data.PasswordManager
 import com.appblocker.shield.data.RelockPolicy
 import com.appblocker.shield.ui.components.PasswordTextField
+import com.appblocker.shield.ui.components.SetEasyPasswordDialog
+import com.appblocker.shield.ui.theme.AmberWarning
 import com.appblocker.shield.ui.theme.EmeraldSuccess
 import com.appblocker.shield.update.UpdateInfo
 
@@ -54,6 +56,8 @@ fun SettingsScreen(
     strictSettingsLock: Boolean,
     antiUninstallEnabled: Boolean,
     hideFromRecents: Boolean = true,
+    hasEasyPassword: Boolean = false,
+    onEasyPasswordChanged: () -> Unit = {},
     currentVersion: String = "1.0.0",
     isCheckingUpdate: Boolean = false,
     updateStatusMessage: String? = null,
@@ -65,7 +69,9 @@ fun SettingsScreen(
     onToggleHideFromRecents: (Boolean) -> Unit = {}
 ) {
     var showChangePasswordDialog by remember { mutableStateOf(false) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var showEasyPasswordDialog by remember { mutableStateOf(false) }
+    var hardStatusMessage by remember { mutableStateOf<String?>(null) }
+    var easyStatusMessage by remember { mutableStateOf<String?>(null) }
 
     LazyColumn(
         modifier = Modifier
@@ -88,37 +94,80 @@ fun SettingsScreen(
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            statusMessage = null
-                            showChangePasswordDialog = true
-                        }
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_key),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Ubah Password Teks",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = statusMessage ?: "Wajib verifikasi password lama sebelum mengganti.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (statusMessage != null) {
-                                EmeraldSuccess
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                hardStatusMessage = null
+                                showChangePasswordDialog = true
                             }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_key),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
                         )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Password Sulit (Utama)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = hardStatusMessage
+                                    ?: "Untuk membuka AppShield, Anti-Uninstall, dan aplikasi kategori Sulit.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hardStatusMessage != null) {
+                                    EmeraldSuccess
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                easyStatusMessage = null
+                                showEasyPasswordDialog = true
+                            }
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_key),
+                            contentDescription = null,
+                            tint = if (hasEasyPassword) EmeraldSuccess else AmberWarning
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Password Mudah",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = when {
+                                    easyStatusMessage != null -> easyStatusMessage!!
+                                    hasEasyPassword -> "Sudah diatur · Ketuk untuk mengubah."
+                                    else -> "Belum diatur · Ketuk untuk membuat (wajib verifikasi Password Sulit)."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = when {
+                                    easyStatusMessage != null -> EmeraldSuccess
+                                    hasEasyPassword -> EmeraldSuccess
+                                    else -> AmberWarning
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -361,7 +410,24 @@ fun SettingsScreen(
             onDismiss = { showChangePasswordDialog = false },
             onPasswordChanged = {
                 showChangePasswordDialog = false
-                statusMessage = "Password berhasil diperbarui."
+                hardStatusMessage = "Password Sulit berhasil diperbarui."
+            }
+        )
+    }
+
+    if (showEasyPasswordDialog) {
+        SetEasyPasswordDialog(
+            passwordManager = passwordManager,
+            isUpdating = hasEasyPassword,
+            onDismiss = { showEasyPasswordDialog = false },
+            onSaved = {
+                showEasyPasswordDialog = false
+                easyStatusMessage = if (hasEasyPassword) {
+                    "Password Mudah berhasil diperbarui."
+                } else {
+                    "Password Mudah berhasil dibuat."
+                }
+                onEasyPasswordChanged()
             }
         )
     }
@@ -394,7 +460,7 @@ private fun ChangePasswordDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Ubah Password") },
+        title = { Text("Ubah Password Sulit") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PasswordTextField(
@@ -403,7 +469,7 @@ private fun ChangePasswordDialog(
                         oldPassword = it
                         errorMessage = null
                     },
-                    label = "Password Lama",
+                    label = "Password Sulit Lama",
                     imeAction = ImeAction.Next
                 )
                 PasswordTextField(
@@ -412,7 +478,7 @@ private fun ChangePasswordDialog(
                         newPassword = it
                         errorMessage = null
                     },
-                    label = "Password Baru",
+                    label = "Password Sulit Baru",
                     imeAction = ImeAction.Next
                 )
                 PasswordTextField(
@@ -421,7 +487,7 @@ private fun ChangePasswordDialog(
                         confirmPassword = it
                         errorMessage = null
                     },
-                    label = "Konfirmasi Password Baru",
+                    label = "Konfirmasi Password Sulit",
                     isError = errorMessage != null,
                     supportingText = errorMessage,
                     imeAction = ImeAction.Done,

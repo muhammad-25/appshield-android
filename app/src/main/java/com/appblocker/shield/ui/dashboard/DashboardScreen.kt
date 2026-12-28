@@ -48,7 +48,8 @@ import com.appblocker.shield.update.UpdateInfo
 @Composable
 fun DashboardScreen(
     protectionStatus: ProtectionStatus,
-    blockedCount: Int,
+    hardBlockedCount: Int,
+    easyBlockedCount: Int,
     antiUninstallEnabled: Boolean,
     relockPolicy: RelockPolicy = RelockPolicy.AFTER_10_MINUTES,
     availableUpdate: UpdateInfo? = null,
@@ -275,14 +276,15 @@ fun DashboardScreen(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
+                        val totalBlocked = hardBlockedCount + easyBlockedCount
                         Text(
-                            text = "$blockedCount Aplikasi Diblokir",
+                            text = "$totalBlocked Aplikasi Diblokir",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = "Batas akses: ${relockPolicy.label}",
+                            text = "$hardBlockedCount Sulit · $easyBlockedCount Mudah · ${relockPolicy.label}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

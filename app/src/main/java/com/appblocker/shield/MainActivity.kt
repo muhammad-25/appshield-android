@@ -45,12 +45,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.appblocker.shield.data.AppContainer
 import com.appblocker.shield.data.InstalledAppInfo
+import com.appblocker.shield.data.PasswordTier
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.service.OemAutostartHelper
 import com.appblocker.shield.service.PermissionStatusHelper
 import com.appblocker.shield.service.ProtectionForegroundService
 import com.appblocker.shield.ui.applist.AppListScreen
 import com.appblocker.shield.ui.auth.AppAuthScreen
+import com.appblocker.shield.ui.components.SetEasyPasswordDialog
 import com.appblocker.shield.ui.components.UpdateDialog
 import com.appblocker.shield.ui.dashboard.DashboardScreen
 import com.appblocker.shield.ui.settings.SettingsScreen
@@ -147,6 +149,8 @@ private fun AppShieldRoot(
     onApplyHideFromRecents: (Boolean) -> Unit
 ) {
     var hasPassword by remember { mutableStateOf(container.passwordManager.hasPassword()) }
+    var hasEasyPassword by remember { mutableStateOf(container.passwordManager.hasEasyPassword()) }
+    var pendingEasyAppPackage by remember { mutableStateOf<String?>(null) }
     var isAuthenticated by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var protectionStatus by remember { mutableStateOf(refreshProtectionStatus()) }
@@ -232,7 +236,13 @@ private fun AppShieldRoot(
         return
     }
 
-    val blockedPackages by container.preferencesRepository.blockedPackages.collectAsState()
+    val blockedAppTiers by container.preferencesRepository.blockedAppTiers.collectAsState()
+    val hardBlockedCount = remember(blockedAppTiers) {
+        blockedAppTiers.values.count { it == PasswordTier.HARD }
+    }
+    val easyBlockedCount = remember(blockedAppTiers) {
+        blockedAppTiers.values.count { it == PasswordTier.EASY }
+    }
     val antiUninstallEnabled by container.preferencesRepository.antiUninstallEnabled.collectAsState()
     val strictSettingsLock by container.preferencesRepository.strictSettingsLock.collectAsState()
     val hideFromRecents by container.preferencesRepository.hideFromRecents.collectAsState()
@@ -332,7 +342,8 @@ private fun AppShieldRoot(
             when (selectedTab) {
                 AppTab.HOME -> DashboardScreen(
                     protectionStatus = protectionStatus,
-                    blockedCount = blockedPackages.size,
+                    hardBlockedCount = hardBlockedCount,
+                    easyBlockedCount = easyBlockedCount,
                     antiUninstallEnabled = antiUninstallEnabled,
                     relockPolicy = relockPolicy,
                     availableUpdate = availableUpdate,
@@ -361,10 +372,14 @@ private fun AppShieldRoot(
                 )
                 AppTab.APPS -> AppListScreen(
                     apps = installedApps,
-                    blockedPackages = blockedPackages,
+                    blockedAppTiers = blockedAppTiers,
+                    hasEasyPassword = hasEasyPassword,
                     isLoading = isLoadingApps,
-                    onToggleBlocked = { pkg ->
-                        container.preferencesRepository.toggleAppBlocked(pkg)
+                    onSetAppLockTier = { pkg, tier ->
+                        container.preferencesRepository.setAppLockTier(pkg, tier)
+                    },
+                    onRequestSetupEasyPassword = { pkg ->
+                        pendingEasyAppPackage = pkg
                     }
                 )
                 AppTab.SETTINGS -> SettingsScreen(
@@ -373,6 +388,10 @@ private fun AppShieldRoot(
                     strictSettingsLock = strictSettingsLock,
                     antiUninstallEnabled = antiUninstallEnabled,
                     hideFromRecents = hideFromRecents,
+                    hasEasyPassword = hasEasyPassword,
+                    onEasyPasswordChanged = {
+                        hasEasyPassword = container.passwordManager.hasEasyPassword()
+                    },
                     currentVersion = currentVersion,
                     isCheckingUpdate = isCheckingUpdate,
                     updateStatusMessage = updateStatusMessage,
@@ -392,6 +411,24 @@ private fun AppShieldRoot(
                 )
             }
         }
+    }
+
+    val pendingEasyPkg = pendingEasyAppPackage
+    if (pendingEasyPkg != null) {
+        val appLabel = remember(pendingEasyPkg) {
+            container.installedAppsRepository.getAppName(pendingEasyPkg)
+        }
+        SetEasyPasswordDialog(
+            passwordManager = container.passwordManager,
+            isUpdating = false,
+            helperText = "Buat Password Mudah terlebih dahulu untuk mengunci $appLabel. Verifikasi dengan Password Sulit.",
+            onDismiss = { pendingEasyAppPackage = null },
+            onSaved = {
+                hasEasyPassword = container.passwordManager.hasEasyPassword()
+                container.preferencesRepository.setAppLockTier(pendingEasyPkg, PasswordTier.EASY)
+                pendingEasyAppPackage = null
+            }
+        )
     }
 
     val pendingUpdate = availableUpdate

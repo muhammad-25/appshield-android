@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import com.appblocker.shield.MainActivity
 import com.appblocker.shield.R
 import com.appblocker.shield.data.AppContainer
+import com.appblocker.shield.data.PasswordTier
 import com.appblocker.shield.data.UnlockSessionManager
 import com.appblocker.shield.ui.lockscreen.LockScreenActivity
 import kotlinx.coroutines.CoroutineScope
@@ -128,9 +129,17 @@ class ProtectionForegroundService : Service() {
             isProtectedSystemPackage = isProtectedSystemPkg
         )
 
-        if (prefs.isAppBlocked(pkg)) {
+        val lockTier = prefs.getLockTier(pkg)
+        if (lockTier != null) {
             if (!sessionManager.isUnlocked(pkg, policy)) {
-                triggerLock(pkg, isSettingsGuard = false)
+                val effectiveTier = if (lockTier == PasswordTier.EASY &&
+                    !container.passwordManager.hasEasyPassword()
+                ) {
+                    PasswordTier.HARD
+                } else {
+                    lockTier
+                }
+                triggerLock(pkg, isSettingsGuard = false, passwordTier = effectiveTier)
             }
             return
         }
@@ -142,12 +151,16 @@ class ProtectionForegroundService : Service() {
             val shouldGuard = prefs.strictSettingsLock.value ||
                 pkg.contains("packageinstaller", ignoreCase = true)
             if (shouldGuard) {
-                triggerLock(pkg, isSettingsGuard = true)
+                triggerLock(pkg, isSettingsGuard = true, passwordTier = PasswordTier.HARD)
             }
         }
     }
 
-    private fun triggerLock(targetPackage: String, isSettingsGuard: Boolean) {
+    private fun triggerLock(
+        targetPackage: String,
+        isSettingsGuard: Boolean,
+        passwordTier: PasswordTier
+    ) {
         val now = System.currentTimeMillis()
         val targetKey = if (isSettingsGuard) UnlockSessionManager.SETTINGS_GUARD_KEY else targetPackage
         if (targetKey == lastLaunchedTarget && now - lastLaunchTimeMs < LOCK_DEBOUNCE_MS) {
@@ -160,6 +173,7 @@ class ProtectionForegroundService : Service() {
         val shown = container.overlayLockController.show(
             targetPackage = targetPackage,
             isSettingsGuard = isSettingsGuard,
+            passwordTier = passwordTier,
             onGoHome = { goHome() }
         )
         if (!shown) {
@@ -171,6 +185,7 @@ class ProtectionForegroundService : Service() {
                 )
                 putExtra(LockScreenActivity.EXTRA_TARGET_PACKAGE, targetPackage)
                 putExtra(LockScreenActivity.EXTRA_IS_SETTINGS_GUARD, isSettingsGuard)
+                putExtra(LockScreenActivity.EXTRA_PASSWORD_TIER, passwordTier.name)
             }
             runCatching { startActivity(intent) }.onFailure { goHome() }
         }

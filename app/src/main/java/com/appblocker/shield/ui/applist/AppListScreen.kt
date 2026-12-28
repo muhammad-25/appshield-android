@@ -1,6 +1,7 @@
 package com.appblocker.shield.ui.applist
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
@@ -22,11 +24,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -35,30 +37,45 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.appblocker.shield.data.InstalledAppInfo
+import com.appblocker.shield.data.PasswordTier
 import com.appblocker.shield.ui.components.AppIconImage
+import com.appblocker.shield.ui.theme.EmeraldContainerLight
 
-private enum class AppFilter { ALL, BLOCKED }
+private enum class AppFilter { ALL, BLOCKED, HARD, EASY }
 
 @Composable
 fun AppListScreen(
     apps: List<InstalledAppInfo>,
-    blockedPackages: Set<String>,
+    blockedAppTiers: Map<String, PasswordTier>,
+    hasEasyPassword: Boolean,
     isLoading: Boolean,
-    onToggleBlocked: (String) -> Unit
+    onSetAppLockTier: (String, PasswordTier?) -> Unit,
+    onRequestSetupEasyPassword: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(AppFilter.ALL) }
 
-    val filteredApps = remember(apps, blockedPackages, searchQuery, filter) {
+    val hardCount = remember(blockedAppTiers) {
+        blockedAppTiers.values.count { it == PasswordTier.HARD }
+    }
+    val easyCount = remember(blockedAppTiers) {
+        blockedAppTiers.values.count { it == PasswordTier.EASY }
+    }
+
+    val filteredApps = remember(apps, blockedAppTiers, searchQuery, filter) {
         val query = searchQuery.trim().lowercase()
         apps.filter { app ->
+            val tier = blockedAppTiers[app.packageName]
             val matchesFilter = when (filter) {
                 AppFilter.ALL -> true
-                AppFilter.BLOCKED -> app.packageName in blockedPackages
+                AppFilter.BLOCKED -> tier != null
+                AppFilter.HARD -> tier == PasswordTier.HARD
+                AppFilter.EASY -> tier == PasswordTier.EASY
             }
             val matchesQuery = query.isEmpty() ||
                 app.appName.lowercase().contains(query) ||
@@ -96,7 +113,10 @@ fun AppListScreen(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             FilterChip(
                 selected = filter == AppFilter.ALL,
                 onClick = { filter = AppFilter.ALL },
@@ -105,7 +125,17 @@ fun AppListScreen(
             FilterChip(
                 selected = filter == AppFilter.BLOCKED,
                 onClick = { filter = AppFilter.BLOCKED },
-                label = { Text("Diblokir (${blockedPackages.size})") }
+                label = { Text("Diblokir (${blockedAppTiers.size})") }
+            )
+            FilterChip(
+                selected = filter == AppFilter.HARD,
+                onClick = { filter = AppFilter.HARD },
+                label = { Text("Sulit ($hardCount)") }
+            )
+            FilterChip(
+                selected = filter == AppFilter.EASY,
+                onClick = { filter = AppFilter.EASY },
+                label = { Text("Mudah ($easyCount)") }
             )
         }
 
@@ -134,10 +164,17 @@ fun AppListScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (filter == AppFilter.BLOCKED && searchQuery.isBlank()) {
-                            "Belum ada aplikasi yang diblokir."
-                        } else {
-                            "Tidak ada aplikasi yang cocok dengan pencarian."
+                        text = when {
+                            searchQuery.isNotBlank() ->
+                                "Tidak ada aplikasi yang cocok dengan pencarian."
+                            filter == AppFilter.HARD ->
+                                "Belum ada aplikasi dengan Password Sulit."
+                            filter == AppFilter.EASY ->
+                                "Belum ada aplikasi dengan Password Mudah."
+                            filter == AppFilter.BLOCKED ->
+                                "Belum ada aplikasi yang diblokir."
+                            else ->
+                                "Tidak ada aplikasi ditemukan."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -151,11 +188,17 @@ fun AppListScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(items = filteredApps, key = { it.packageName }) { app ->
-                        val isBlocked = app.packageName in blockedPackages
+                        val currentTier = blockedAppTiers[app.packageName]
                         AppListItem(
                             app = app,
-                            isBlocked = isBlocked,
-                            onToggle = { onToggleBlocked(app.packageName) }
+                            currentTier = currentTier,
+                            onSelectTier = { targetTier ->
+                                if (targetTier == PasswordTier.EASY && !hasEasyPassword) {
+                                    onRequestSetupEasyPassword(app.packageName)
+                                } else {
+                                    onSetAppLockTier(app.packageName, targetTier)
+                                }
+                            }
                         )
                     }
                 }
@@ -167,48 +210,81 @@ fun AppListScreen(
 @Composable
 private fun AppListItem(
     app: InstalledAppInfo,
-    isBlocked: Boolean,
-    onToggle: () -> Unit
+    currentTier: PasswordTier?,
+    onSelectTier: (PasswordTier?) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            AppIconImage(
-                cacheKey = app.packageName,
-                drawable = app.icon,
-                contentDescription = app.appName,
-                size = 44.dp
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = app.appName,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                AppIconImage(
+                    cacheKey = app.packageName,
+                    drawable = app.icon,
+                    contentDescription = app.appName,
+                    size = 42.dp
                 )
-                Text(
-                    text = app.packageName,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = app.appName,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = app.packageName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilterChip(
+                    selected = currentTier == null,
+                    onClick = { onSelectTier(null) },
+                    label = { Text("Off") },
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = currentTier == PasswordTier.EASY,
+                    onClick = { onSelectTier(PasswordTier.EASY) },
+                    label = { Text("Mudah") },
+                    modifier = Modifier.weight(1f),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = EmeraldContainerLight,
+                        selectedLabelColor = Color(0xFF14532D)
+                    )
+                )
+                FilterChip(
+                    selected = currentTier == PasswordTier.HARD,
+                    onClick = { onSelectTier(PasswordTier.HARD) },
+                    label = { Text("Sulit") },
+                    modifier = Modifier.weight(1f),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                 )
             }
-            Spacer(modifier = Modifier.width(8.dp))
-            Switch(
-                checked = isBlocked,
-                onCheckedChange = { onToggle() }
-            )
         }
     }
 }

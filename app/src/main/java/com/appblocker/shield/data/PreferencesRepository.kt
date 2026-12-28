@@ -29,7 +29,10 @@ class PreferencesRepository(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    private val _blockedPackages = MutableStateFlow(loadBlockedPackages())
+    private val _blockedAppTiers = MutableStateFlow(loadBlockedAppTiers())
+    val blockedAppTiers: StateFlow<Map<String, PasswordTier>> = _blockedAppTiers.asStateFlow()
+
+    private val _blockedPackages = MutableStateFlow(_blockedAppTiers.value.keys.toSet())
     val blockedPackages: StateFlow<Set<String>> = _blockedPackages.asStateFlow()
 
     private val _antiUninstallEnabled = MutableStateFlow(
@@ -50,25 +53,45 @@ class PreferencesRepository(context: Context) {
     private val _relockPolicy = MutableStateFlow(loadRelockPolicy())
     val relockPolicy: StateFlow<RelockPolicy> = _relockPolicy.asStateFlow()
 
+    fun getLockTier(packageName: String): PasswordTier? {
+        return _blockedAppTiers.value[packageName]
+    }
+
+    fun setAppLockTier(packageName: String, tier: PasswordTier?) {
+        val updatedMap = _blockedAppTiers.value.toMutableMap()
+        if (tier == null) {
+            updatedMap.remove(packageName)
+        } else {
+            updatedMap[packageName] = tier
+        }
+
+        val hardSet = updatedMap.filterValues { it == PasswordTier.HARD }.keys
+        val easySet = updatedMap.filterValues { it == PasswordTier.EASY }.keys
+
+        prefs.edit()
+            .putStringSet(KEY_BLOCKED_PACKAGES, HashSet(hardSet))
+            .putStringSet(KEY_EASY_BLOCKED_PACKAGES, HashSet(easySet))
+            .apply()
+
+        val immutable = updatedMap.toMap()
+        _blockedAppTiers.value = immutable
+        _blockedPackages.value = immutable.keys.toSet()
+    }
+
     fun toggleAppBlocked(packageName: String) {
-        val current = _blockedPackages.value
-        setAppBlocked(packageName, packageName !in current)
+        if (isAppBlocked(packageName)) {
+            setAppLockTier(packageName, null)
+        } else {
+            setAppLockTier(packageName, PasswordTier.HARD)
+        }
     }
 
     fun setAppBlocked(packageName: String, blocked: Boolean) {
-        val updated = _blockedPackages.value.toMutableSet()
-        if (blocked) {
-            updated.add(packageName)
-        } else {
-            updated.remove(packageName)
-        }
-        val immutable = updated.toSet()
-        prefs.edit().putStringSet(KEY_BLOCKED_PACKAGES, HashSet(immutable)).apply()
-        _blockedPackages.value = immutable
+        setAppLockTier(packageName, if (blocked) PasswordTier.HARD else null)
     }
 
     fun isAppBlocked(packageName: String): Boolean {
-        return packageName in _blockedPackages.value
+        return _blockedAppTiers.value.containsKey(packageName)
     }
 
     fun setAntiUninstallEnabled(enabled: Boolean) {
@@ -91,8 +114,14 @@ class PreferencesRepository(context: Context) {
         _relockPolicy.value = policy
     }
 
-    private fun loadBlockedPackages(): Set<String> {
-        return prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet())?.toSet() ?: emptySet()
+    private fun loadBlockedAppTiers(): Map<String, PasswordTier> {
+        val hardPackages = prefs.getStringSet(KEY_BLOCKED_PACKAGES, emptySet()) ?: emptySet()
+        val easyPackages = prefs.getStringSet(KEY_EASY_BLOCKED_PACKAGES, emptySet()) ?: emptySet()
+        val map = linkedMapOf<String, PasswordTier>()
+        // Easy loaded first so HARD takes precedence if a package ever appeared in both
+        easyPackages.forEach { map[it] = PasswordTier.EASY }
+        hardPackages.forEach { map[it] = PasswordTier.HARD }
+        return map.toMap()
     }
 
     private fun loadRelockPolicy(): RelockPolicy {
@@ -110,6 +139,7 @@ class PreferencesRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "appshield_prefs"
         private const val KEY_BLOCKED_PACKAGES = "blocked_packages"
+        private const val KEY_EASY_BLOCKED_PACKAGES = "easy_blocked_packages"
         private const val KEY_ANTI_UNINSTALL = "anti_uninstall_enabled"
         private const val KEY_STRICT_SETTINGS = "strict_settings_lock"
         private const val KEY_HIDE_FROM_RECENTS = "hide_from_recents"

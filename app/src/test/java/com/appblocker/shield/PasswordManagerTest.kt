@@ -3,6 +3,7 @@ package com.appblocker.shield
 import com.appblocker.shield.data.ChangePasswordResult
 import com.appblocker.shield.data.PasswordManager
 import com.appblocker.shield.data.PasswordStorage
+import com.appblocker.shield.data.PasswordTier
 import com.appblocker.shield.data.PasswordValidationResult
 import com.appblocker.shield.data.VerificationResult
 import org.junit.Assert.assertEquals
@@ -14,6 +15,8 @@ import org.junit.Test
 private class InMemoryPasswordStorage : PasswordStorage {
     override var passwordHash: String? = null
     override var passwordSalt: String? = null
+    override var easyPasswordHash: String? = null
+    override var easyPasswordSalt: String? = null
     override var failedAttempts: Int = 0
     override var lockoutUntilMillis: Long = 0L
 }
@@ -101,5 +104,50 @@ class PasswordManagerTest {
         now += 30_001L
         assertEquals(0, manager.getRemainingLockoutSeconds())
         assertEquals(VerificationResult.Success, manager.verifyPassword("Guard99"))
+    }
+
+    @Test
+    fun easyPassword_requiresHardPasswordAndIsolatesTiers() {
+        val manager = PasswordManager(InMemoryPasswordStorage())
+        manager.setInitialPassword("HardPass99")
+
+        assertFalse(manager.hasEasyPassword())
+        // Fallback: before Easy password is set, EASY tier falls back to HARD password
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("HardPass99", PasswordTier.EASY)
+        )
+
+        // Wrong hard password rejected
+        assertTrue(
+            manager.setOrChangeEasyPassword("WrongHard1", "Easy12") is ChangePasswordResult.Error
+        )
+        // Invalid easy password format rejected
+        assertTrue(
+            manager.setOrChangeEasyPassword("HardPass99", "abc") is ChangePasswordResult.Error
+        )
+
+        // Valid setup
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeEasyPassword("HardPass99", "Easy12")
+        )
+        assertTrue(manager.hasEasyPassword())
+
+        // Strict cross-tier isolation
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("Easy12", PasswordTier.EASY)
+        )
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("HardPass99", PasswordTier.HARD)
+        )
+        assertTrue(
+            manager.verifyPassword("Easy12", PasswordTier.HARD) is VerificationResult.WrongPassword
+        )
+        assertTrue(
+            manager.verifyPassword("HardPass99", PasswordTier.EASY) is VerificationResult.WrongPassword
+        )
     }
 }

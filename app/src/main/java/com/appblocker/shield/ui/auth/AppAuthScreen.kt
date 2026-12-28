@@ -121,7 +121,7 @@ fun AppAuthScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Masukkan password utama untuk mengelola aplikasi yang diblokir dan pengaturan keamanan.",
+            text = "Masukkan Password Sulit (Utama) untuk mengelola aplikasi yang diblokir dan pengaturan keamanan.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -141,7 +141,7 @@ fun AppAuthScreen(
                         password = it
                         if (errorMessage != null) errorMessage = null
                     },
-                    label = "Password Utama",
+                    label = "Password Sulit (Utama)",
                     enabled = lockoutSeconds == 0,
                     isError = errorMessage != null || lockoutSeconds > 0,
                     supportingText = if (lockoutSeconds > 0) {

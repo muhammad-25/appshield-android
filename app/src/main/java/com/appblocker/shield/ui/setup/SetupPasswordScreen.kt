@@ -115,7 +115,7 @@ fun SetupPasswordScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Buat password teks utama untuk membuka aplikasi yang diblokir dan melindungi AppShield dari penghapusan.",
+            text = "Buat Password Sulit (Utama) untuk membuka AppShield, Anti-Uninstall, dan aplikasi ketat. Password Mudah bisa diatur nanti di Pengaturan.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -135,7 +135,7 @@ fun SetupPasswordScreen(
                         password = it
                         errorMessage = null
                     },
-                    label = "Password Utama",
+                    label = "Password Sulit (Utama)",
                     imeAction = ImeAction.Next
                 )
 
