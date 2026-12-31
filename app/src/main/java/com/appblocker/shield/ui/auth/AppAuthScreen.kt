@@ -45,6 +45,7 @@ fun AppAuthScreen(
     passwordManager: PasswordManager,
     onAuthenticated: () -> Unit
 ) {
+    val hasEasyPassword = remember(passwordManager) { passwordManager.hasEasyPassword() }
     var password by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var lockoutSeconds by remember {
@@ -68,7 +69,7 @@ fun AppAuthScreen(
             errorMessage = "Masukkan password terlebih dahulu."
             return
         }
-        when (val result = passwordManager.verifyPassword(password)) {
+        when (val result = passwordManager.verifyAppLoginPassword(password)) {
             VerificationResult.Success -> {
                 errorMessage = null
                 password = ""
@@ -121,7 +122,11 @@ fun AppAuthScreen(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Masukkan Password Sulit (Utama) untuk mengelola aplikasi yang diblokir dan pengaturan keamanan.",
+            text = if (hasEasyPassword) {
+                "Masukkan Password Mudah atau Password Sulit untuk membuka AppShield."
+            } else {
+                "Masukkan Password Sulit untuk mengelola aplikasi yang diblokir dan pengaturan keamanan."
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -141,7 +146,7 @@ fun AppAuthScreen(
                         password = it
                         if (errorMessage != null) errorMessage = null
                     },
-                    label = "Password Sulit (Utama)",
+                    label = if (hasEasyPassword) "Password Mudah / Sulit" else "Password Sulit",
                     enabled = lockoutSeconds == 0,
                     isError = errorMessage != null || lockoutSeconds > 0,
                     supportingText = if (lockoutSeconds > 0) {

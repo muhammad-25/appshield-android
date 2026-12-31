@@ -234,7 +234,7 @@ fun DashboardScreen(
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Kunci dialog Uninstall / Package Installer dengan password utama.",
+                            text = "Kunci dialog Uninstall / Package Installer dengan Password Hapus (atau Password Sulit jika belum diatur).",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

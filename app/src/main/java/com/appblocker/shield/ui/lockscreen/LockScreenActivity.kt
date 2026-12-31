@@ -51,6 +51,7 @@ import com.appblocker.shield.data.VerificationResult
 import com.appblocker.shield.ui.components.AppIconImage
 import com.appblocker.shield.ui.components.PasswordTextField
 import com.appblocker.shield.ui.theme.AppShieldTheme
+import com.appblocker.shield.ui.theme.CrimsonContainerLight
 import com.appblocker.shield.ui.theme.EmeraldContainerLight
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Color
@@ -83,7 +84,7 @@ class LockScreenActivity : ComponentActivity() {
                 val isSettingsGuard = isSettingsGuardState
                 val requestedTier = passwordTierState
                 val effectiveTier = if (isSettingsGuard) {
-                    PasswordTier.HARD
+                    if (container.passwordManager.hasUninstallPassword()) PasswordTier.UNINSTALL else PasswordTier.HARD
                 } else if (requestedTier == PasswordTier.EASY && !container.passwordManager.hasEasyPassword()) {
                     PasswordTier.HARD
                 } else {
@@ -282,20 +283,22 @@ private fun LockScreenContent(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        val isEasy = passwordTier == PasswordTier.EASY
+        val (badgeBg, badgeText) = when (passwordTier) {
+            PasswordTier.EASY -> EmeraldContainerLight to Color(0xFF14532D)
+            PasswordTier.UNINSTALL -> CrimsonContainerLight to Color(0xFF991B1B)
+            PasswordTier.HARD -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+        }
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
-                .background(
-                    if (isEasy) EmeraldContainerLight else MaterialTheme.colorScheme.primaryContainer
-                )
+                .background(badgeBg)
                 .padding(horizontal = 12.dp, vertical = 4.dp)
         ) {
             Text(
                 text = passwordTier.label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (isEasy) Color(0xFF14532D) else MaterialTheme.colorScheme.onPrimaryContainer
+                color = badgeText
             )
         }
 

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -19,7 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -30,6 +34,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.appblocker.shield.data.HardLockPolicy
 import com.appblocker.shield.data.InstalledAppInfo
 import com.appblocker.shield.data.PasswordTier
 import com.appblocker.shield.ui.components.AppIconImage
@@ -53,12 +59,14 @@ fun AppListScreen(
     apps: List<InstalledAppInfo>,
     blockedAppTiers: Map<String, PasswordTier>,
     hasEasyPassword: Boolean,
+    permanentHardLock: Boolean = false,
     isLoading: Boolean,
     onSetAppLockTier: (String, PasswordTier?) -> Unit,
     onRequestSetupEasyPassword: (String) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf(AppFilter.ALL) }
+    var pendingPermanentHardApp by remember { mutableStateOf<InstalledAppInfo?>(null) }
 
     val hardCount = remember(blockedAppTiers) {
         blockedAppTiers.values.count { it == PasswordTier.HARD }
@@ -189,11 +197,24 @@ fun AppListScreen(
                 ) {
                     items(items = filteredApps, key = { it.packageName }) { app ->
                         val currentTier = blockedAppTiers[app.packageName]
+                        val isPermanentlyHardLocked = HardLockPolicy.isPermanentlyLocked(
+                            currentTier = currentTier,
+                            permanentHardLockEnabled = permanentHardLock
+                        )
                         AppListItem(
                             app = app,
                             currentTier = currentTier,
+                            isPermanentlyHardLocked = isPermanentlyHardLocked,
                             onSelectTier = { targetTier ->
-                                if (targetTier == PasswordTier.EASY && !hasEasyPassword) {
+                                if (isPermanentlyHardLocked && targetTier != PasswordTier.HARD) {
+                                    return@AppListItem
+                                }
+                                if (targetTier == PasswordTier.HARD &&
+                                    currentTier != PasswordTier.HARD &&
+                                    permanentHardLock
+                                ) {
+                                    pendingPermanentHardApp = app
+                                } else if (targetTier == PasswordTier.EASY && !hasEasyPassword) {
                                     onRequestSetupEasyPassword(app.packageName)
                                 } else {
                                     onSetAppLockTier(app.packageName, targetTier)
@@ -205,12 +226,41 @@ fun AppListScreen(
             }
         }
     }
+
+    val confirmApp = pendingPermanentHardApp
+    if (confirmApp != null) {
+        AlertDialog(
+            onDismissRequest = { pendingPermanentHardApp = null },
+            title = { Text("Kunci Permanen ke Password Sulit?") },
+            text = {
+                Text(
+                    text = "Mode Kunci Permanen sedang aktif. Jika ${confirmApp.appName} dimasukkan ke Password Sulit, blokirnya tidak akan bisa dihapus atau dipindahkan ke Password Mudah lagi. Lanjutkan?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetAppLockTier(confirmApp.packageName, PasswordTier.HARD)
+                        pendingPermanentHardApp = null
+                    }
+                ) {
+                    Text("Kunci Permanen")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPermanentHardApp = null }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun AppListItem(
     app: InstalledAppInfo,
     currentTier: PasswordTier?,
+    isPermanentlyHardLocked: Boolean,
     onSelectTier: (PasswordTier?) -> Unit
 ) {
     Card(
@@ -260,12 +310,14 @@ private fun AppListItem(
             ) {
                 FilterChip(
                     selected = currentTier == null,
+                    enabled = !isPermanentlyHardLocked,
                     onClick = { onSelectTier(null) },
                     label = { Text("Off") },
                     modifier = Modifier.weight(1f)
                 )
                 FilterChip(
                     selected = currentTier == PasswordTier.EASY,
+                    enabled = !isPermanentlyHardLocked,
                     onClick = { onSelectTier(PasswordTier.EASY) },
                     label = { Text("Mudah") },
                     modifier = Modifier.weight(1f),
@@ -284,6 +336,26 @@ private fun AppListItem(
                         selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 )
+            }
+
+            if (isPermanentlyHardLocked) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Terkunci permanen di Password Sulit",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }

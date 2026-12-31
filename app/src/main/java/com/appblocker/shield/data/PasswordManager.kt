@@ -11,7 +11,8 @@ import kotlin.math.ceil
 
 enum class PasswordTier(val label: String) {
     EASY("Password Mudah"),
-    HARD("Password Sulit")
+    HARD("Password Sulit"),
+    UNINSTALL("Password Hapus")
 }
 
 interface PasswordStorage {
@@ -21,6 +22,12 @@ interface PasswordStorage {
         get() = null
         set(_) {}
     var easyPasswordSalt: String?
+        get() = null
+        set(_) {}
+    var uninstallPasswordHash: String?
+        get() = null
+        set(_) {}
+    var uninstallPasswordSalt: String?
         get() = null
         set(_) {}
     var failedAttempts: Int
@@ -55,6 +62,18 @@ class SharedPreferencesPasswordStorage(context: Context) : PasswordStorage {
             prefs.edit().putString(KEY_EASY_PASSWORD_SALT, value).apply()
         }
 
+    override var uninstallPasswordHash: String?
+        get() = prefs.getString(KEY_UNINSTALL_PASSWORD_HASH, null)
+        set(value) {
+            prefs.edit().putString(KEY_UNINSTALL_PASSWORD_HASH, value).apply()
+        }
+
+    override var uninstallPasswordSalt: String?
+        get() = prefs.getString(KEY_UNINSTALL_PASSWORD_SALT, null)
+        set(value) {
+            prefs.edit().putString(KEY_UNINSTALL_PASSWORD_SALT, value).apply()
+        }
+
     override var failedAttempts: Int
         get() = prefs.getInt(KEY_FAILED_ATTEMPTS, 0)
         set(value) {
@@ -73,6 +92,8 @@ class SharedPreferencesPasswordStorage(context: Context) : PasswordStorage {
         private const val KEY_PASSWORD_SALT = "password_salt"
         private const val KEY_EASY_PASSWORD_HASH = "easy_password_hash"
         private const val KEY_EASY_PASSWORD_SALT = "easy_password_salt"
+        private const val KEY_UNINSTALL_PASSWORD_HASH = "uninstall_password_hash"
+        private const val KEY_UNINSTALL_PASSWORD_SALT = "uninstall_password_salt"
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL = "lockout_until_millis"
     }
@@ -109,6 +130,11 @@ class PasswordManager(
 
     fun hasEasyPassword(): Boolean {
         return !storage.easyPasswordHash.isNullOrEmpty() && !storage.easyPasswordSalt.isNullOrEmpty()
+    }
+
+    fun hasUninstallPassword(): Boolean {
+        return !storage.uninstallPasswordHash.isNullOrEmpty() &&
+            !storage.uninstallPasswordSalt.isNullOrEmpty()
     }
 
     fun validatePasswordFormat(password: String): PasswordValidationResult {
@@ -170,22 +196,64 @@ class PasswordManager(
                     storage.passwordHash to storage.passwordSalt
                 }
             }
+            PasswordTier.UNINSTALL -> {
+                if (hasUninstallPassword()) {
+                    storage.uninstallPasswordHash to storage.uninstallPasswordSalt
+                } else {
+                    storage.passwordHash to storage.passwordSalt
+                }
+            }
         }
 
         if (savedHash.isNullOrEmpty() || savedSalt.isNullOrEmpty()) {
             return VerificationResult.WrongPassword(MAX_FAILED_ATTEMPTS)
         }
 
-        val saltBytes = Base64.getDecoder().decode(savedSalt)
-        val expectedHashBytes = Base64.getDecoder().decode(savedHash)
-        val actualHashBytes = hashPassword(password, saltBytes)
-
-        val matched = MessageDigest.isEqual(expectedHashBytes, actualHashBytes)
-        if (matched) {
+        if (matchesStoredHash(password, savedHash, savedSalt)) {
             resetFailures()
             return VerificationResult.Success
         }
 
+        return recordFailedAttempt()
+    }
+
+    fun verifyAppLoginPassword(password: String): VerificationResult {
+        val lockoutSeconds = getRemainingLockoutSeconds()
+        if (lockoutSeconds > 0) {
+            return VerificationResult.LockedOut(lockoutSeconds)
+        }
+
+        if (!hasHardPassword()) {
+            return VerificationResult.WrongPassword(MAX_FAILED_ATTEMPTS)
+        }
+
+        val matchesHard = matchesStoredHash(password, storage.passwordHash, storage.passwordSalt)
+        val matchesEasy = hasEasyPassword() &&
+            matchesStoredHash(password, storage.easyPasswordHash, storage.easyPasswordSalt)
+
+        if (matchesHard || matchesEasy) {
+            resetFailures()
+            return VerificationResult.Success
+        }
+
+        return recordFailedAttempt()
+    }
+
+    private fun matchesStoredHash(
+        password: String,
+        savedHash: String?,
+        savedSalt: String?
+    ): Boolean {
+        if (savedHash.isNullOrEmpty() || savedSalt.isNullOrEmpty()) {
+            return false
+        }
+        val saltBytes = Base64.getDecoder().decode(savedSalt)
+        val expectedHashBytes = Base64.getDecoder().decode(savedHash)
+        val actualHashBytes = hashPassword(password, saltBytes)
+        return MessageDigest.isEqual(expectedHashBytes, actualHashBytes)
+    }
+
+    private fun recordFailedAttempt(): VerificationResult {
         val failures = storage.failedAttempts + 1
         if (failures >= MAX_FAILED_ATTEMPTS) {
             storage.failedAttempts = failures
@@ -220,6 +288,18 @@ class PasswordManager(
             return ChangePasswordResult.Error(validation.message)
         }
 
+        if (hasUninstallPassword() &&
+            matchesStoredHash(
+                newPassword,
+                storage.uninstallPasswordHash,
+                storage.uninstallPasswordSalt
+            )
+        ) {
+            return ChangePasswordResult.Error(
+                "Password Sulit tidak boleh sama dengan Password Hapus."
+            )
+        }
+
         saveHashedPassword(newPassword, PasswordTier.HARD)
         resetFailures()
         return ChangePasswordResult.Success
@@ -247,7 +327,69 @@ class PasswordManager(
             return ChangePasswordResult.Error(validation.message)
         }
 
+        if (hasUninstallPassword() &&
+            matchesStoredHash(
+                newEasyPassword,
+                storage.uninstallPasswordHash,
+                storage.uninstallPasswordSalt
+            )
+        ) {
+            return ChangePasswordResult.Error(
+                "Password Mudah tidak boleh sama dengan Password Hapus."
+            )
+        }
+
         saveHashedPassword(newEasyPassword, PasswordTier.EASY)
+        resetFailures()
+        return ChangePasswordResult.Success
+    }
+
+    fun setOrChangeUninstallPassword(
+        verificationPassword: String,
+        newUninstallPassword: String
+    ): ChangePasswordResult {
+        val isUpdating = hasUninstallPassword()
+        val verificationTier = if (isUpdating) PasswordTier.UNINSTALL else PasswordTier.HARD
+        val verification = verifyPassword(verificationPassword, verificationTier)
+        when (verification) {
+            is VerificationResult.LockedOut -> {
+                return ChangePasswordResult.LockedOut(verification.remainingSeconds)
+            }
+            is VerificationResult.WrongPassword -> {
+                val message = if (isUpdating) {
+                    "Password Hapus lama salah. Sisa percobaan: ${verification.attemptsRemaining}."
+                } else {
+                    "Password Sulit salah. Sisa percobaan: ${verification.attemptsRemaining}."
+                }
+                return ChangePasswordResult.Error(message)
+            }
+            VerificationResult.Success -> Unit
+        }
+
+        val validation = validatePasswordFormat(newUninstallPassword)
+        if (validation is PasswordValidationResult.Invalid) {
+            return ChangePasswordResult.Error(validation.message)
+        }
+
+        if (matchesStoredHash(newUninstallPassword, storage.passwordHash, storage.passwordSalt)) {
+            return ChangePasswordResult.Error(
+                "Password Hapus tidak boleh sama dengan Password Sulit."
+            )
+        }
+
+        if (hasEasyPassword() &&
+            matchesStoredHash(
+                newUninstallPassword,
+                storage.easyPasswordHash,
+                storage.easyPasswordSalt
+            )
+        ) {
+            return ChangePasswordResult.Error(
+                "Password Hapus tidak boleh sama dengan Password Mudah."
+            )
+        }
+
+        saveHashedPassword(newUninstallPassword, PasswordTier.UNINSTALL)
         resetFailures()
         return ChangePasswordResult.Success
     }
@@ -266,6 +408,10 @@ class PasswordManager(
             PasswordTier.EASY -> {
                 storage.easyPasswordSalt = saltB64
                 storage.easyPasswordHash = hashB64
+            }
+            PasswordTier.UNINSTALL -> {
+                storage.uninstallPasswordSalt = saltB64
+                storage.uninstallPasswordHash = hashB64
             }
         }
     }

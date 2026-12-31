@@ -17,6 +17,8 @@ private class InMemoryPasswordStorage : PasswordStorage {
     override var passwordSalt: String? = null
     override var easyPasswordHash: String? = null
     override var easyPasswordSalt: String? = null
+    override var uninstallPasswordHash: String? = null
+    override var uninstallPasswordSalt: String? = null
     override var failedAttempts: Int = 0
     override var lockoutUntilMillis: Long = 0L
 }
@@ -148,6 +150,121 @@ class PasswordManagerTest {
         )
         assertTrue(
             manager.verifyPassword("HardPass99", PasswordTier.EASY) is VerificationResult.WrongPassword
+        )
+    }
+
+    @Test
+    fun appLoginPassword_acceptsEasyOrHard_rejectsUninstallAndCountsSingleFailure() {
+        val manager = PasswordManager(InMemoryPasswordStorage())
+        manager.setInitialPassword("HardPass99")
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeEasyPassword("HardPass99", "Easy12")
+        )
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeUninstallPassword("HardPass99", "Remove99")
+        )
+
+        assertEquals(VerificationResult.Success, manager.verifyAppLoginPassword("HardPass99"))
+        assertEquals(VerificationResult.Success, manager.verifyAppLoginPassword("Easy12"))
+
+        val wrongUninstall = manager.verifyAppLoginPassword("Remove99")
+        assertTrue(wrongUninstall is VerificationResult.WrongPassword)
+        assertEquals(4, (wrongUninstall as VerificationResult.WrongPassword).attemptsRemaining)
+    }
+
+    @Test
+    fun uninstallPassword_creationAndChange_mustDifferFromHardAndEasy() {
+        val manager = PasswordManager(InMemoryPasswordStorage())
+        manager.setInitialPassword("HardPass99")
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeEasyPassword("HardPass99", "Easy12")
+        )
+
+        assertFalse(manager.hasUninstallPassword())
+        // Fallback before uninstall password is set
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("HardPass99", PasswordTier.UNINSTALL)
+        )
+
+        // Creation requires HARD password and rejects matching HARD or EASY
+        assertTrue(
+            manager.setOrChangeUninstallPassword("Easy12", "Remove99") is ChangePasswordResult.Error
+        )
+        assertTrue(
+            manager.setOrChangeUninstallPassword("HardPass99", "HardPass99") is ChangePasswordResult.Error
+        )
+        assertTrue(
+            manager.setOrChangeUninstallPassword("HardPass99", "Easy12") is ChangePasswordResult.Error
+        )
+
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeUninstallPassword("HardPass99", "Remove99")
+        )
+        assertTrue(manager.hasUninstallPassword())
+
+        // Strict isolation once configured
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("Remove99", PasswordTier.UNINSTALL)
+        )
+        assertTrue(
+            manager.verifyPassword("HardPass99", PasswordTier.UNINSTALL) is VerificationResult.WrongPassword
+        )
+        assertTrue(
+            manager.verifyPassword("Easy12", PasswordTier.UNINSTALL) is VerificationResult.WrongPassword
+        )
+
+        // Changing UNINSTALL requires old UNINSTALL and rejects matching HARD or EASY
+        assertTrue(
+            manager.setOrChangeUninstallPassword("HardPass99", "Remove100") is ChangePasswordResult.Error
+        )
+        assertTrue(
+            manager.setOrChangeUninstallPassword("Remove99", "HardPass99") is ChangePasswordResult.Error
+        )
+        assertTrue(
+            manager.setOrChangeUninstallPassword("Remove99", "Easy12") is ChangePasswordResult.Error
+        )
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeUninstallPassword("Remove99", "Remove100")
+        )
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("Remove100", PasswordTier.UNINSTALL)
+        )
+    }
+
+    @Test
+    fun changingHardOrEasyPassword_rejectsMatchingUninstallPassword() {
+        val manager = PasswordManager(InMemoryPasswordStorage())
+        manager.setInitialPassword("HardPass99")
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeEasyPassword("HardPass99", "Easy12")
+        )
+        assertEquals(
+            ChangePasswordResult.Success,
+            manager.setOrChangeUninstallPassword("HardPass99", "Remove99")
+        )
+
+        assertTrue(
+            manager.changePassword("HardPass99", "Remove99") is ChangePasswordResult.Error
+        )
+        assertTrue(
+            manager.setOrChangeEasyPassword("HardPass99", "Remove99") is ChangePasswordResult.Error
+        )
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("HardPass99", PasswordTier.HARD)
+        )
+        assertEquals(
+            VerificationResult.Success,
+            manager.verifyPassword("Easy12", PasswordTier.EASY)
         )
     }
 }

@@ -54,6 +54,7 @@ import com.appblocker.shield.ui.applist.AppListScreen
 import com.appblocker.shield.ui.auth.AppAuthScreen
 import com.appblocker.shield.ui.components.SetEasyPasswordDialog
 import com.appblocker.shield.ui.components.UpdateDialog
+import com.appblocker.shield.ui.components.VerifyUninstallPasswordDialog
 import com.appblocker.shield.ui.dashboard.DashboardScreen
 import com.appblocker.shield.ui.settings.SettingsScreen
 import com.appblocker.shield.ui.setup.SetupPasswordScreen
@@ -89,6 +90,10 @@ class MainActivity : ComponentActivity() {
                         container.unlockSessionManager.markUnlocked(
                             UnlockSessionManager.SETTINGS_GUARD_KEY
                         )
+                        runCatching { startActivity(intent) }
+                    },
+                    onLaunchExternalUrl = { intent ->
+                        suppressNextRelock = true
                         runCatching { startActivity(intent) }
                     },
                     consumeSuppressRelock = {
@@ -140,6 +145,7 @@ class MainActivity : ComponentActivity() {
 private fun AppShieldRoot(
     container: AppContainer,
     onLaunchSystemScreen: (Intent) -> Unit,
+    onLaunchExternalUrl: (Intent) -> Unit,
     consumeSuppressRelock: () -> Boolean,
     refreshProtectionStatus: () -> com.appblocker.shield.service.ProtectionStatus,
     buildUsageAccessIntent: () -> Intent,
@@ -150,6 +156,8 @@ private fun AppShieldRoot(
 ) {
     var hasPassword by remember { mutableStateOf(container.passwordManager.hasPassword()) }
     var hasEasyPassword by remember { mutableStateOf(container.passwordManager.hasEasyPassword()) }
+    var hasUninstallPassword by remember { mutableStateOf(container.passwordManager.hasUninstallPassword()) }
+    var showDisableAntiUninstallDialog by remember { mutableStateOf(false) }
     var pendingEasyAppPackage by remember { mutableStateOf<String?>(null) }
     var isAuthenticated by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
@@ -246,6 +254,7 @@ private fun AppShieldRoot(
     val antiUninstallEnabled by container.preferencesRepository.antiUninstallEnabled.collectAsState()
     val strictSettingsLock by container.preferencesRepository.strictSettingsLock.collectAsState()
     val hideFromRecents by container.preferencesRepository.hideFromRecents.collectAsState()
+    val permanentHardLock by container.preferencesRepository.permanentHardLock.collectAsState()
     val relockPolicy by container.preferencesRepository.relockPolicy.collectAsState()
 
     var installedApps by remember { mutableStateOf<List<InstalledAppInfo>>(emptyList()) }
@@ -350,8 +359,12 @@ private fun AppShieldRoot(
                     oemBrandLabel = oemAutostartInfo.deviceBrandLabel,
                     oemAutostartGuidance = oemAutostartInfo.guidanceText,
                     onOpenUpdateDialog = { showUpdateDialog = true },
-                    onToggleAntiUninstall = {
-                        container.preferencesRepository.setAntiUninstallEnabled(it)
+                    onToggleAntiUninstall = { enabled ->
+                        if (enabled) {
+                            container.preferencesRepository.setAntiUninstallEnabled(true)
+                        } else {
+                            showDisableAntiUninstallDialog = true
+                        }
                     },
                     onEnableUsageAccess = {
                         onLaunchSystemScreen(buildUsageAccessIntent())
@@ -374,6 +387,7 @@ private fun AppShieldRoot(
                     apps = installedApps,
                     blockedAppTiers = blockedAppTiers,
                     hasEasyPassword = hasEasyPassword,
+                    permanentHardLock = permanentHardLock,
                     isLoading = isLoadingApps,
                     onSetAppLockTier = { pkg, tier ->
                         container.preferencesRepository.setAppLockTier(pkg, tier)
@@ -388,9 +402,17 @@ private fun AppShieldRoot(
                     strictSettingsLock = strictSettingsLock,
                     antiUninstallEnabled = antiUninstallEnabled,
                     hideFromRecents = hideFromRecents,
+                    permanentHardLock = permanentHardLock,
+                    onEnablePermanentHardLock = {
+                        container.preferencesRepository.enablePermanentHardLock()
+                    },
                     hasEasyPassword = hasEasyPassword,
                     onEasyPasswordChanged = {
                         hasEasyPassword = container.passwordManager.hasEasyPassword()
+                    },
+                    hasUninstallPassword = hasUninstallPassword,
+                    onUninstallPasswordChanged = {
+                        hasUninstallPassword = container.passwordManager.hasUninstallPassword()
                     },
                     currentVersion = currentVersion,
                     isCheckingUpdate = isCheckingUpdate,
@@ -431,6 +453,20 @@ private fun AppShieldRoot(
         )
     }
 
+    if (showDisableAntiUninstallDialog) {
+        VerifyUninstallPasswordDialog(
+            passwordManager = container.passwordManager,
+            title = "Matikan Proteksi Anti-Uninstall?",
+            description = "Masukkan ${if (hasUninstallPassword) "Password Hapus" else "Password Sulit"} untuk mematikan proteksi Anti-Uninstall.",
+            confirmButtonText = "Matikan",
+            onDismiss = { showDisableAntiUninstallDialog = false },
+            onVerified = {
+                showDisableAntiUninstallDialog = false
+                container.preferencesRepository.setAntiUninstallEnabled(false)
+            }
+        )
+    }
+
     val pendingUpdate = availableUpdate
     if (showUpdateDialog && pendingUpdate != null) {
         UpdateDialog(
@@ -438,7 +474,7 @@ private fun AppShieldRoot(
             updateInfo = pendingUpdate,
             onDownloadInBrowser = {
                 showUpdateDialog = false
-                onLaunchSystemScreen(updateManager.buildOpenReleaseIntent(pendingUpdate))
+                onLaunchExternalUrl(updateManager.buildOpenReleaseIntent(pendingUpdate))
             },
             onDismiss = { showUpdateDialog = false }
         )

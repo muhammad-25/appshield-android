@@ -16,6 +16,7 @@ val EmeraldContainerLight = Color(0xFFDCFCE7)
 val AmberWarning = Color(0xFFD97706)
 val AmberContainerLight = Color(0xFFFEF3C7)
 val CrimsonError = Color(0xFFDC2626)
+val CrimsonContainerLight = Color(0xFFFEE2E2)
 
 private val LightColorScheme = lightColorScheme(
     primary = IndigoPrimary,

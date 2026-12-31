@@ -89,7 +89,7 @@ class OverlayLockController(private val context: Context) {
         val sessionManager = container.unlockSessionManager
 
         val effectiveTier = if (isSettingsGuard) {
-            PasswordTier.HARD
+            if (passwordManager.hasUninstallPassword()) PasswordTier.UNINSTALL else PasswordTier.HARD
         } else if (passwordTier == PasswordTier.EASY && !passwordManager.hasEasyPassword()) {
             PasswordTier.HARD
         } else {
@@ -197,13 +197,17 @@ class OverlayLockController(private val context: Context) {
             text = effectiveTier.label
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
             typeface = Typeface.DEFAULT_BOLD
-            val isEasy = effectiveTier == PasswordTier.EASY
-            setTextColor(if (isEasy) COLOR_EASY_TEXT else COLOR_PRIMARY_DARK)
+            val (badgeBg, badgeText) = when (effectiveTier) {
+                PasswordTier.EASY -> COLOR_EASY_CONTAINER to COLOR_EASY_TEXT
+                PasswordTier.UNINSTALL -> COLOR_UNINSTALL_CONTAINER to COLOR_UNINSTALL_TEXT
+                PasswordTier.HARD -> COLOR_PRIMARY_CONTAINER to COLOR_PRIMARY_DARK
+            }
+            setTextColor(badgeText)
             setPadding(dp(12), dp(4), dp(12), dp(4))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = dp(999).toFloat()
-                setColor(if (isEasy) COLOR_EASY_CONTAINER else COLOR_PRIMARY_CONTAINER)
+                setColor(badgeBg)
             }
         }
         content.addView(
@@ -601,6 +605,8 @@ class OverlayLockController(private val context: Context) {
         private val COLOR_PRIMARY_CONTAINER = Color.parseColor("#E8EAF6")
         private val COLOR_EASY_CONTAINER = Color.parseColor("#DCFCE7")
         private val COLOR_EASY_TEXT = Color.parseColor("#14532D")
+        private val COLOR_UNINSTALL_CONTAINER = Color.parseColor("#FEE2E2")
+        private val COLOR_UNINSTALL_TEXT = Color.parseColor("#991B1B")
         private val COLOR_TEXT_PRIMARY = Color.parseColor("#111827")
         private val COLOR_TEXT_SECONDARY = Color.parseColor("#4B5563")
         private val COLOR_BORDER = Color.parseColor("#CBD5E1")

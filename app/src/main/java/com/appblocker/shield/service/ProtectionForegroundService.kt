@@ -151,7 +151,12 @@ class ProtectionForegroundService : Service() {
             val shouldGuard = prefs.strictSettingsLock.value ||
                 pkg.contains("packageinstaller", ignoreCase = true)
             if (shouldGuard) {
-                triggerLock(pkg, isSettingsGuard = true, passwordTier = PasswordTier.HARD)
+                val guardTier = if (container.passwordManager.hasUninstallPassword()) {
+                    PasswordTier.UNINSTALL
+                } else {
+                    PasswordTier.HARD
+                }
+                triggerLock(pkg, isSettingsGuard = true, passwordTier = guardTier)
             }
         }
     }

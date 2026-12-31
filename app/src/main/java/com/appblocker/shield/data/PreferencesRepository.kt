@@ -50,6 +50,11 @@ class PreferencesRepository(context: Context) {
     )
     val hideFromRecents: StateFlow<Boolean> = _hideFromRecents.asStateFlow()
 
+    private val _permanentHardLock = MutableStateFlow(
+        prefs.getBoolean(KEY_PERMANENT_HARD_LOCK, false)
+    )
+    val permanentHardLock: StateFlow<Boolean> = _permanentHardLock.asStateFlow()
+
     private val _relockPolicy = MutableStateFlow(loadRelockPolicy())
     val relockPolicy: StateFlow<RelockPolicy> = _relockPolicy.asStateFlow()
 
@@ -57,7 +62,25 @@ class PreferencesRepository(context: Context) {
         return _blockedAppTiers.value[packageName]
     }
 
-    fun setAppLockTier(packageName: String, tier: PasswordTier?) {
+    fun isAppPermanentlyHardLocked(packageName: String): Boolean {
+        return HardLockPolicy.isPermanentlyLocked(
+            currentTier = _blockedAppTiers.value[packageName],
+            permanentHardLockEnabled = _permanentHardLock.value
+        )
+    }
+
+    fun enablePermanentHardLock() {
+        if (_permanentHardLock.value) return
+        prefs.edit().putBoolean(KEY_PERMANENT_HARD_LOCK, true).apply()
+        _permanentHardLock.value = true
+    }
+
+    fun setAppLockTier(packageName: String, tier: PasswordTier?): Boolean {
+        val currentTier = _blockedAppTiers.value[packageName]
+        if (!HardLockPolicy.canChangeTier(currentTier, tier, _permanentHardLock.value)) {
+            return false
+        }
+
         val updatedMap = _blockedAppTiers.value.toMutableMap()
         if (tier == null) {
             updatedMap.remove(packageName)
@@ -76,6 +99,7 @@ class PreferencesRepository(context: Context) {
         val immutable = updatedMap.toMap()
         _blockedAppTiers.value = immutable
         _blockedPackages.value = immutable.keys.toSet()
+        return true
     }
 
     fun toggleAppBlocked(packageName: String) {
@@ -143,6 +167,7 @@ class PreferencesRepository(context: Context) {
         private const val KEY_ANTI_UNINSTALL = "anti_uninstall_enabled"
         private const val KEY_STRICT_SETTINGS = "strict_settings_lock"
         private const val KEY_HIDE_FROM_RECENTS = "hide_from_recents"
+        private const val KEY_PERMANENT_HARD_LOCK = "permanent_hard_lock"
         private const val KEY_RELOCK_POLICY = "relock_policy"
         private const val KEY_MIGRATED_10M_DEFAULT = "migrated_10m_default"
     }
